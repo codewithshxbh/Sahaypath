@@ -15,7 +15,7 @@ import { handleApiError, showSuccessMessage } from "@/lib/api"
 import { ErrorBoundary } from "@/components/error-boundary"
 
 function SignInPageContent() {
-  const [userType, setUserType] = useState<"donor" | "hospital">("donor")
+  const [userType, setUserType] = useState<"user" | "hospital">("user")
   const [formData, setFormData] = useState({
     email: "",
     password: "",
@@ -39,7 +39,11 @@ function SignInPageContent() {
       const result = await login(formData.email, formData.password, userType)
       
       if (result.success) {
-        showSuccessMessage(`Welcome back! Redirecting to your ${userType} dashboard...`)
+        if (userType === 'admin') {
+          showSuccessMessage('Admin login successful')
+        } else {
+          showSuccessMessage(`Welcome back! Redirecting to your ${userType} dashboard...`)
+        }
       } else {
         const errorMessage = result.error || "Failed to sign in. Please check your credentials."
         handleApiError(new Error(errorMessage), "Login failed")
@@ -72,12 +76,12 @@ function SignInPageContent() {
             {/* User Type Selection */}
             <div className="space-y-3">
               <Label>I am a:</Label>
-              <RadioGroup value={userType} onValueChange={(value) => setUserType(value as "donor" | "hospital")}>
+              <RadioGroup value={userType} onValueChange={(value) => setUserType(value as "user" | "hospital")}>>
                 <div className="flex items-center space-x-2">
-                  <RadioGroupItem value="donor" id="donor" />
-                  <Label htmlFor="donor" className="flex items-center gap-2 cursor-pointer">
+                  <RadioGroupItem value="user" id="user" />
+                  <Label htmlFor="user" className="flex items-center gap-2 cursor-pointer">
                     <User className="h-4 w-4" />
-                    Individual (Donor/Recipient)
+                    Individual (Can be donor or needy)
                   </Label>
                 </div>
                 <div className="flex items-center space-x-2">

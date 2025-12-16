@@ -19,16 +19,25 @@ import {
   Filter,
   SortAsc,
   Phone,
-  Mail
+  Mail,
+  Plus
 } from "lucide-react"
 import { useAuth, withAuth } from "@/lib/auth-context"
 import { api, DonationRequest, DonorProfile, handleApiError } from "@/lib/api"
+import Link from "next/link"
 
 const bloodTypes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
 function MatchingPage() {
   const { user, profile } = useAuth()
   const [isLoading, setIsLoading] = useState(true)
+  
+  // Redirect hospital users to their dashboard
+  useEffect(() => {
+    if (user?.role === 'hospital') {
+      window.location.href = '/dashboard/hospital'
+    }
+  }, [user])
   
   // Data states
   const [requests, setRequests] = useState<DonationRequest[]>([])
@@ -55,7 +64,7 @@ function MatchingPage() {
   const [searchTerm, setSearchTerm] = useState("")
   
   const donorProfile = profile as DonorProfile
-  const isDonor = user?.role === 'donor'
+  const isDonor = user?.role === 'user'
 
   useEffect(() => {
     loadMatchingData()
@@ -187,14 +196,26 @@ function MatchingPage() {
       
       <main className="container mx-auto px-6 py-8">
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold text-foreground mb-4">Smart Matching</h1>
-          <p className="text-xl text-muted-foreground">
-            {isDonor 
-              ? "Discover blood requests that match your profile and help save lives"
-              : "Connect with compatible donors through our intelligent matching system"
-            }
-          </p>
+        <div className="mb-8 flex items-start justify-between">
+          <div>
+            <h1 className="text-4xl font-bold text-foreground mb-4">Smart Matching</h1>
+            <p className="text-xl text-muted-foreground">
+              {isDonor 
+                ? "Discover blood requests that match your profile and help save lives"
+                : "Connect with compatible donors through our intelligent matching system"
+              }
+            </p>
+          </div>
+          
+          {/* Create Request Button - always show for non-hospital users */}
+          {user?.role !== 'hospital' && (
+          <Link href="/donors/new-request">
+            <Button size="lg" className="bg-red-600 hover:bg-red-700 text-white">
+              <Plus className="h-5 w-5 mr-2" />
+              Create Request
+            </Button>
+          </Link>
+          )}
         </div>
 
         {/* Stats Cards */}
@@ -365,47 +386,64 @@ function MatchingPage() {
                         <div className="flex items-start justify-between">
                           <div className="flex-1">
                             <div className="flex items-center gap-4 mb-3">
-                              <h3 className="text-lg font-semibold">{request.patient_name}</h3>
+                              <h3 className="text-lg font-semibold">{request.blood_type} Blood Needed</h3>
                               <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200">
                                 {request.blood_type}
                               </Badge>
+                              {request.units_needed && (
+                                <Badge variant="secondary">
+                                  {request.units_needed} unit{request.units_needed > 1 ? 's' : ''}
+                                </Badge>
+                              )}
                               <Badge className={getUrgencyColor(request.urgency_level)}>
                                 {request.urgency_level}
                               </Badge>
                             </div>
                             
                             <div className="grid md:grid-cols-3 gap-4 text-sm text-gray-600 mb-4">
-                              <div className="flex items-center gap-2">
-                                <Heart className="h-4 w-4" />
-                                <span>{request.units_needed} units needed</span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <MapPin className="h-4 w-4" />
-                                <span>{request.department} Department</span>
-                              </div>
+                              {request.hospital_name && (
+                                <div className="flex items-center gap-2">
+                                  <MapPin className="h-4 w-4" />
+                                  <span className="font-medium text-blue-600">{request.hospital_name}</span>
+                                </div>
+                              )}
+                              {request.patient_name && (
+                                <div className="flex items-center gap-2">
+                                  <Users className="h-4 w-4" />
+                                  <span>Patient: {request.patient_name}</span>
+                                </div>
+                              )}
                               <div className="flex items-center gap-2">
                                 <Clock className="h-4 w-4" />
-                                <span>Posted {formatTimeAgo(request.created_at)}</span>
+                                <span>Required: {request.required_by ? new Date(request.required_by).toLocaleDateString() : 'ASAP'}</span>
                               </div>
                             </div>
 
-                            <div className="text-sm text-gray-600">
-                              <p><strong>Doctor:</strong> {request.doctor_name}</p>
-                              <p><strong>Required by:</strong> {new Date(request.required_by).toLocaleDateString()}</p>
-                            </div>
+                            {request.medical_reason && (
+                              <div className="text-sm bg-red-50 p-3 rounded-lg mb-3">
+                                <p className="text-red-900"><strong>Medical Reason:</strong> {request.medical_reason}</p>
+                              </div>
+                            )}
+
+                            {request.doctor_name && (
+                              <div className="text-sm text-gray-600">
+                                <p><strong>Doctor:</strong> {request.doctor_name}</p>
+                              </div>
+                            )}
                           </div>
 
-                          <div className="text-right">
-                            <div className="mb-4">
-                              <div className="text-2xl font-bold text-green-600">
-                                {calculateCompatibilityScore(donorProfile?.blood_type || "", request.blood_type)}%
+                          <div className="text-right ml-4">
+                            {donorProfile?.blood_type && (
+                              <div className="mb-4">
+                                <div className="text-2xl font-bold text-green-600">
+                                  {calculateCompatibilityScore(donorProfile.blood_type, request.blood_type)}%
+                                </div>
+                                <div className="text-xs text-gray-500">Compatibility</div>
                               </div>
-                              <div className="text-xs text-gray-500">Compatibility</div>
-                            </div>
+                            )}
                             
                             <Button className="bg-blue-600 hover:bg-blue-700">
-                              <Phone className="h-4 w-4 mr-2" />
-                              Contact Hospital
+                              Donate Blood
                             </Button>
                           </div>
                         </div>
@@ -482,4 +520,4 @@ function MatchingPage() {
   )
 }
 
-export default withAuth(MatchingPage, ['donor', 'recipient'])
+export default withAuth(MatchingPage, ['user'])

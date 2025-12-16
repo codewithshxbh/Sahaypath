@@ -1,4 +1,4 @@
-// Advanced matching algorithm for सहायPath
+// LightGBM-powered ML matching algorithm for सहायPath
 export interface DonationRequest {
   id: string
   bloodType: string
@@ -6,6 +6,9 @@ export interface DonationRequest {
   location: {
     coordinates: [number, number]
     city: string
+    district?: string
+    state?: string
+    pincode?: string
   }
   unitsNeeded: number
   requiredBy: string
@@ -17,6 +20,9 @@ export interface Donor {
   location: {
     coordinates: [number, number]
     city: string
+    district?: string
+    state?: string
+    pincode?: string
   }
   availability: "available" | "busy" | "unavailable"
   lastDonation: string
@@ -32,6 +38,7 @@ export interface MatchResult {
   distance: number
   compatibilityReason: string
   estimatedResponseTime: number
+  mlPredicted?: boolean
 }
 
 // Blood type compatibility matrix
@@ -61,8 +68,46 @@ function calculateDistance(coord1: [number, number], coord2: [number, number]): 
   return R * c
 }
 
-// Advanced matching algorithm
-export function findOptimalMatches(request: DonationRequest, donors: Donor[]): MatchResult[] {
+/**
+ * LightGBM ML-powered matching algorithm
+ * Uses a trained gradient boosting model for optimal donor ranking
+ * Falls back to rule-based if ML service unavailable
+ */
+export async function findOptimalMatchesML(request: DonationRequest, donors: Donor[]): Promise<MatchResult[]> {
+  try {
+    // Call backend ML service
+    const response = await fetch('/api/matching/ml', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${localStorage.getItem('auth_token')}`
+      },
+      body: JSON.stringify({ request, donors })
+    })
+
+    if (!response.ok) {
+      throw new Error('ML service unavailable')
+    }
+
+    const data = await response.json()
+    
+    if (data.success && data.matches) {
+      console.log('✅ Using LightGBM ML predictions')
+      return data.matches
+    }
+    
+    throw new Error('Invalid ML response')
+  } catch (error) {
+    console.warn('⚠️ ML matching failed, falling back to rule-based:', error)
+    return findOptimalMatchesRuleBased(request, donors)
+  }
+}
+
+/**
+ * Rule-based matching algorithm (fallback)
+ * Used when ML service is unavailable
+ */
+export function findOptimalMatchesRuleBased(request: DonationRequest, donors: Donor[]): MatchResult[] {
   const compatibleBloodTypes = BLOOD_COMPATIBILITY[request.bloodType as keyof typeof BLOOD_COMPATIBILITY] || []
 
   const matches = donors
@@ -146,6 +191,7 @@ export function findOptimalMatches(request: DonationRequest, donors: Donor[]): M
         distance: Math.round(distance * 10) / 10,
         compatibilityReason: donor.bloodType === request.bloodType ? "Exact blood type match" : "Compatible blood type",
         estimatedResponseTime: Math.round(estimatedResponseTime),
+        mlPredicted: false
       }
     })
     .sort((a, b) => {
@@ -159,6 +205,14 @@ export function findOptimalMatches(request: DonationRequest, donors: Donor[]): M
 
   return matches
 }
+
+// Export both ML and rule-based versions
+// Default export uses ML with fallback
+export const findOptimalMatches = findOptimalMatchesML
+
+// Export rule-based for direct access if needed
+export { findOptimalMatchesRuleBased as findOptimalMatchesLegacy }
+
 
 // Real-time notification system
 export function shouldSendEmergencyAlert(request: DonationRequest): boolean {

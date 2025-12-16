@@ -1,0 +1,366 @@
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!50503 SET NAMES utf8mb4 */;
+/*!40103 SET @OLD_TIME_ZONE=@@TIME_ZONE */;
+/*!40103 SET TIME_ZONE='+00:00' */;
+/*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;
+/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;   
+/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
+/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
+DROP TABLE IF EXISTS `blood_inventory`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `blood_inventory` (
+  `id` varchar(36) NOT NULL,
+  `hospital_id` varchar(36) NOT NULL,
+  `blood_type` enum('A+','A-','B+','B-','AB+','AB-','O+','O-') NOT NULL,
+  `current_units` int NOT NULL DEFAULT '0',
+  `minimum_threshold` int NOT NULL DEFAULT '10',
+  `expiry_date` date DEFAULT NULL,
+  `last_updated` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `unique_hospital_blood` (`hospital_id`,`blood_type`),
+  KEY `idx_blood_type` (`blood_type`),
+  KEY `idx_low_stock` (`current_units`,`minimum_threshold`),
+  CONSTRAINT `blood_inventory_ibfk_1` FOREIGN KEY (`hospital_id`) REFERENCES `hospital_profiles` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `donation_bookings`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `donation_bookings` (
+  `id` varchar(36) NOT NULL,
+  `request_id` varchar(36) NOT NULL,
+  `donor_id` varchar(36) NOT NULL,
+  `hospital_id` varchar(36) NOT NULL,
+  `booking_type` enum('donor_opted','needy_claimed') NOT NULL,
+  `blood_units_requested` decimal(4,1) NOT NULL,
+  `preferred_date` date NOT NULL,
+  `preferred_time` time NOT NULL,
+  `preferred_hospital_id` varchar(36) DEFAULT NULL,
+  `donor_status` enum('pending','accepted','rejected') DEFAULT 'pending',
+  `hospital_status` enum('pending','approved','rejected','completed') DEFAULT 'pending',
+  `donor_response_at` timestamp NULL DEFAULT NULL,
+  `hospital_response_at` timestamp NULL DEFAULT NULL,
+  `scheduled_date` date DEFAULT NULL,
+  `scheduled_time` time DEFAULT NULL,
+  `completion_notes` text,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  KEY `preferred_hospital_id` (`preferred_hospital_id`),
+  KEY `idx_booking_donor` (`donor_id`,`donor_status`),
+  KEY `idx_booking_hospital` (`hospital_id`,`hospital_status`),
+  KEY `idx_booking_request` (`request_id`),
+  CONSTRAINT `donation_bookings_ibfk_1` FOREIGN KEY (`request_id`) REFERENCES `donation_requests` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `donation_bookings_ibfk_2` FOREIGN KEY (`donor_id`) REFERENCES `donor_profiles` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `donation_bookings_ibfk_3` FOREIGN KEY (`hospital_id`) REFERENCES `hospital_profiles` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `donation_bookings_ibfk_4` FOREIGN KEY (`preferred_hospital_id`) REFERENCES `hospital_profiles` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `donation_history`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `donation_history` (
+  `id` varchar(36) NOT NULL,
+  `donor_id` varchar(36) NOT NULL,
+  `hospital_id` varchar(36) NOT NULL,
+  `request_id` varchar(36) DEFAULT NULL,
+  `blood_type` enum('A+','A-','B+','B-','AB+','AB-','O+','O-') NOT NULL,
+  `units_donated` int NOT NULL,
+  `donation_type` enum('blood','platelet','plasma') NOT NULL,
+  `donation_date` timestamp NOT NULL,
+  `pre_donation_hemoglobin` decimal(4,2) DEFAULT NULL,
+  `post_donation_condition` enum('excellent','good','fair') DEFAULT 'good',
+  `next_eligible_date` date DEFAULT NULL,
+  `notes` text,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `request_id` (`request_id`),
+  KEY `idx_donor_date` (`donor_id`,`donation_date`),
+  KEY `idx_hospital_date` (`hospital_id`,`donation_date`),
+  KEY `idx_donation_type` (`donation_type`),
+  CONSTRAINT `donation_history_ibfk_1` FOREIGN KEY (`donor_id`) REFERENCES `donor_profiles` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `donation_history_ibfk_2` FOREIGN KEY (`hospital_id`) REFERENCES `hospital_profiles` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `donation_history_ibfk_3` FOREIGN KEY (`request_id`) REFERENCES `donation_requests` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `donation_matches`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `donation_matches` (
+  `id` varchar(36) NOT NULL,
+  `request_id` varchar(36) NOT NULL,
+  `donor_id` varchar(36) NOT NULL,
+  `match_score` decimal(5,2) DEFAULT NULL,
+  `distance_km` decimal(8,2) DEFAULT NULL,
+  `status` enum('pending','accepted','declined','completed') DEFAULT 'pending',       
+  `donor_response` text,
+  `scheduled_datetime` datetime DEFAULT NULL,
+  `completed_at` datetime DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `unique_request_donor` (`request_id`,`donor_id`),
+  KEY `donor_id` (`donor_id`),
+  KEY `idx_status` (`status`),
+  KEY `idx_match_score` (`match_score`),
+  KEY `idx_scheduled` (`scheduled_datetime`),
+  CONSTRAINT `donation_matches_ibfk_1` FOREIGN KEY (`request_id`) REFERENCES `donation_requests` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `donation_matches_ibfk_2` FOREIGN KEY (`donor_id`) REFERENCES `donor_profiles` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `donation_requests`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `donation_requests` (
+  `id` varchar(36) NOT NULL,
+  `hospital_id` varchar(36) NOT NULL,
+  `requester_id` varchar(36) DEFAULT NULL,
+  `patient_name` varchar(100) NOT NULL,
+  `patient_age` int NOT NULL,
+  `patient_gender` enum('male','female','other') NOT NULL,
+  `blood_type_needed` enum('A+','A-','B+','B-','AB+','AB-','O+','O-') NOT NULL,       
+  `units_needed` int NOT NULL,
+  `urgency_level` enum('low','medium','high','critical') NOT NULL,
+  `required_by` datetime NOT NULL,
+  `case_description` text,
+  `contact_person` varchar(100) DEFAULT NULL,
+  `contact_phone` varchar(20) DEFAULT NULL,
+  `status` enum('active','fulfilled','cancelled','expired') DEFAULT 'active',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  `is_public` tinyint(1) DEFAULT '0',
+  `assigned_donor_id` varchar(36) DEFAULT NULL,
+  `volunteer_donor_id` varchar(36) DEFAULT NULL,
+  `scheduled_date` date DEFAULT NULL,
+  `scheduled_time` time DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `hospital_id` (`hospital_id`),
+  KEY `idx_blood_type` (`blood_type_needed`),
+  KEY `idx_urgency` (`urgency_level`),
+  KEY `idx_status` (`status`),
+  KEY `idx_required_by` (`required_by`),
+  CONSTRAINT `donation_requests_ibfk_1` FOREIGN KEY (`hospital_id`) REFERENCES `hospital_profiles` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `donor_profiles`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `donor_profiles` (
+  `id` varchar(36) NOT NULL,
+  `user_id` varchar(36) NOT NULL,
+  `first_name` varchar(100) NOT NULL,
+  `last_name` varchar(100) NOT NULL,
+  `date_of_birth` date NOT NULL,
+  `gender` enum('male','female','other') NOT NULL,
+  `blood_type` enum('A+','A-','B+','B-','AB+','AB-','O+','O-') NOT NULL,
+  `weight` decimal(5,2) DEFAULT NULL,
+  `aadhar_number` varchar(12) DEFAULT NULL,
+  `address` text,
+  `city` varchar(100) DEFAULT NULL,
+  `district` varchar(100) DEFAULT NULL,
+  `state` varchar(100) DEFAULT NULL,
+  `pincode` varchar(10) DEFAULT NULL,
+  `latitude` decimal(10,8) DEFAULT NULL,
+  `longitude` decimal(11,8) DEFAULT NULL,
+  `last_donation_date` date DEFAULT NULL,
+  `total_donations` int DEFAULT '0',
+  `max_travel_distance` int DEFAULT '25',
+  `preferred_time` enum('morning','afternoon','evening','anytime') DEFAULT NULL,      
+  `donation_types` json DEFAULT NULL,
+  `medical_conditions` text,
+  `current_medications` text,
+  `emergency_contact` varchar(20) DEFAULT NULL,
+  `availability_status` enum('available','busy','unavailable') DEFAULT 'available',   
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  `is_visible_in_list` tinyint(1) DEFAULT '1' COMMENT 'Whether donor wants to be visible in public donor list',
+  PRIMARY KEY (`id`),
+  KEY `user_id` (`user_id`),
+  KEY `idx_blood_type` (`blood_type`),
+  KEY `idx_location` (`latitude`,`longitude`),
+  KEY `idx_availability` (`availability_status`),
+  KEY `idx_city_state` (`city`,`state`),
+  CONSTRAINT `donor_profiles_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `emergency_contacts`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `emergency_contacts` (
+  `id` varchar(36) NOT NULL,
+  `user_id` varchar(36) NOT NULL,
+  `contact_type` enum('donor','hospital','emergency_service') NOT NULL,
+  `is_active` tinyint(1) DEFAULT '1',
+  `response_time_minutes` int DEFAULT '30',
+  `max_distance_km` int DEFAULT '50',
+  `available_24x7` tinyint(1) DEFAULT '0',
+  `special_capabilities` json DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  KEY `user_id` (`user_id`),
+  KEY `idx_contact_type` (`contact_type`),
+  KEY `idx_active` (`is_active`),
+  KEY `idx_availability` (`available_24x7`),
+  CONSTRAINT `emergency_contacts_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `hospital_profiles`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `hospital_profiles` (
+  `id` varchar(36) NOT NULL,
+  `user_id` varchar(36) NOT NULL,
+  `hospital_name` varchar(200) NOT NULL,
+  `registration_number` varchar(50) DEFAULT NULL,
+  `hospital_type` enum('government','private','trust','corporate') NOT NULL,
+  `address` text NOT NULL,
+  `city` varchar(100) NOT NULL,
+  `district` varchar(100) DEFAULT NULL,
+  `state` varchar(100) NOT NULL,
+  `pincode` varchar(10) NOT NULL,
+  `latitude` decimal(10,8) DEFAULT NULL,
+  `longitude` decimal(11,8) DEFAULT NULL,
+  `contact_person_name` varchar(100) DEFAULT NULL,
+  `contact_person_designation` varchar(100) DEFAULT NULL,
+  `emergency_contact` varchar(20) DEFAULT NULL,
+  `website` varchar(200) DEFAULT NULL,
+  `specializations` json DEFAULT NULL,
+  `bed_capacity` int DEFAULT NULL,
+  `icu_beds` int DEFAULT NULL,
+  `ventilators` int DEFAULT NULL,
+  `blood_bank` tinyint(1) DEFAULT '0',
+  `trauma_center` tinyint(1) DEFAULT '0',
+  `emergency_services` tinyint(1) DEFAULT '1',
+  `operating_hours` json DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  KEY `user_id` (`user_id`),
+  KEY `idx_hospital_type` (`hospital_type`),
+  KEY `idx_location` (`latitude`,`longitude`),
+  KEY `idx_city_state` (`city`,`state`),
+  KEY `idx_emergency_services` (`emergency_services`),
+  CONSTRAINT `hospital_profiles_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `needy_requests`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `needy_requests` (
+  `id` varchar(36) NOT NULL,
+  `requester_name` varchar(255) NOT NULL,
+  `phone` varchar(20) NOT NULL,
+  `blood_type` enum('A+','A-','B+','B-','AB+','AB-','O+','O-') NOT NULL,
+  `units_needed` int NOT NULL,
+  `urgency` enum('critical','urgent','routine') NOT NULL,
+  `medical_reason` text NOT NULL,
+  `preferred_location` varchar(255) DEFAULT NULL,
+  `matched_donor_id` varchar(36) DEFAULT NULL,
+  `assigned_hospital_id` varchar(36) DEFAULT NULL,
+  `status` enum('listed','matched','hospital_assigned','completed','cancelled') DEFAULT 'listed',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  KEY `matched_donor_id` (`matched_donor_id`),
+  KEY `assigned_hospital_id` (`assigned_hospital_id`),
+  KEY `idx_blood_type` (`blood_type`),
+  KEY `idx_urgency` (`urgency`),
+  KEY `idx_status` (`status`),
+  KEY `idx_location` (`preferred_location`),
+  CONSTRAINT `needy_requests_ibfk_1` FOREIGN KEY (`matched_donor_id`) REFERENCES `donor_profiles` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `needy_requests_ibfk_2` FOREIGN KEY (`assigned_hospital_id`) REFERENCES `hospital_profiles` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `system_config`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `system_config` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `config_key` varchar(100) NOT NULL,
+  `config_value` json NOT NULL,
+  `description` text,
+  `is_active` tinyint(1) DEFAULT '1',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `config_key` (`config_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `user_verifications`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `user_verifications` (
+  `id` varchar(36) NOT NULL,
+  `user_id` varchar(36) NOT NULL,
+  `verification_type` enum('aadhaar','pan','hospital_license') NOT NULL,
+  `document_path` varchar(500) DEFAULT NULL,
+  `extracted_data` json DEFAULT NULL,
+  `verification_status` enum('pending','verified','rejected') DEFAULT 'pending',      
+  `verified_by` varchar(36) DEFAULT NULL,
+  `verified_at` timestamp NULL DEFAULT NULL,
+  `rejection_reason` text,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  KEY `verified_by` (`verified_by`),
+  KEY `idx_user_verification` (`user_id`,`verification_type`),
+  KEY `idx_verification_status` (`verification_status`),
+  CONSTRAINT `user_verifications_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `user_verifications_ibfk_2` FOREIGN KEY (`verified_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `users`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `users` (
+  `id` varchar(36) NOT NULL,
+  `email` varchar(255) NOT NULL,
+  `password_hash` varchar(255) NOT NULL,
+  `user_type` enum('user','hospital','admin') NOT NULL,
+  `phone` varchar(20) DEFAULT NULL,
+  `is_verified` tinyint(1) DEFAULT '0',
+  `is_active` tinyint(1) DEFAULT '1',
+  `emergency_contact` tinyint(1) DEFAULT '0',
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `email` (`email`),
+  KEY `idx_email` (`email`),
+  KEY `idx_user_type` (`user_type`),
+  KEY `idx_emergency` (`emergency_contact`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `verifications`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `verifications` (
+  `id` varchar(36) NOT NULL DEFAULT (uuid()),
+  `user_id` varchar(36) NOT NULL,
+  `doc_type` enum('aadhaar','pan','hospital_registration') NOT NULL,
+  `file_path` varchar(500) NOT NULL,
+  `status` enum('pending','processing','verified','rejected','failed') DEFAULT 'pending',
+  `extracted_text` text,
+  `extracted_fields` json DEFAULT NULL,
+  `rejection_reason` varchar(500) DEFAULT NULL,
+  `verified_at` timestamp NULL DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,  
+  PRIMARY KEY (`id`),
+  KEY `idx_user_id` (`user_id`),
+  KEY `idx_status` (`status`),
+  KEY `idx_doc_type` (`doc_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
+
+/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
+/*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;
+/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
+/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;

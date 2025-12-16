@@ -11,6 +11,11 @@ const donorRoutes = require('./routes/donorRoutes');
 const hospitalRoutes = require('./routes/hospitalRoutes');
 const requestRoutes = require('./routes/requestRoutes');
 const profileRoutes = require('./routes/profileRoutes');
+const verificationRoutes = require('./routes/verificationRoutes');
+const bookingRoutes = require('./routes/bookingRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const matchingRoutes = require('./routes/matchingRoutes');
+const recipientRoutes = require('./routes/recipientRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -28,16 +33,20 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
-// Rate limiting
+// Rate limiting - more lenient for development
 const limiter = rateLimit({
-  windowMs: (process.env.RATE_LIMIT_WINDOW || 15) * 60 * 1000, // 15 minutes default
-  max: process.env.RATE_LIMIT_MAX || 100, // limit each IP to 100 requests per windowMs
+  windowMs: (process.env.RATE_LIMIT_WINDOW || 1) * 60 * 1000, // 1 minute window
+  max: process.env.RATE_LIMIT_MAX || 500, // 500 requests per minute
   message: {
     success: false,
     message: 'Too many requests from this IP, please try again later.'
   },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => {
+    // Skip rate limiting for certain endpoints during development
+    return process.env.NODE_ENV === 'development'
+  }
 });
 app.use('/api/', limiter);
 
@@ -51,6 +60,11 @@ app.use('/api/donors', donorRoutes);
 app.use('/api/hospitals', hospitalRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/profile', profileRoutes);
+app.use('/api/verification', verificationRoutes);
+app.use('/api/bookings', bookingRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/matching', matchingRoutes);
+app.use('/api/recipients', recipientRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

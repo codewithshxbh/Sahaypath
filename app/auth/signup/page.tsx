@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth-context"
 import { handleApiError, showSuccessMessage } from "@/lib/api"
 
 export default function SignUpPage() {
-  const [userType, setUserType] = useState<"donor" | "hospital">("donor")
+  const [userType, setUserType] = useState<"user" | "hospital">("user")
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -100,12 +100,12 @@ export default function SignUpPage() {
             {/* User Type Selection */}
             <div className="space-y-3">
               <Label>I am a:</Label>
-              <RadioGroup value={userType} onValueChange={(value) => setUserType(value as "donor" | "hospital")}>
+              <RadioGroup value={userType} onValueChange={(value) => setUserType(value as "user" | "hospital")}>
                 <div className="flex items-center space-x-2">
-                  <RadioGroupItem value="donor" id="donor" />
-                  <Label htmlFor="donor" className="flex items-center gap-2 cursor-pointer">
+                  <RadioGroupItem value="user" id="user" />
+                  <Label htmlFor="user" className="flex items-center gap-2 cursor-pointer">
                     <User className="h-4 w-4" />
-                    Individual (Donor/Recipient)
+                    Individual (Can be donor or needy)
                   </Label>
                 </div>
                 <div className="flex items-center space-x-2">

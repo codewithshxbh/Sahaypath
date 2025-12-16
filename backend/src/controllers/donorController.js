@@ -8,7 +8,7 @@ class DonorController {
       const { userId } = req.user;
       const {
         firstName, lastName, dateOfBirth, gender, bloodType, weight,
-        aadharNumber, address, city, state, pincode, latitude, longitude,
+        aadharNumber, address, city, district, state, pincode, latitude, longitude,
         maxTravelDistance, preferredTime, donationTypes, medicalConditions,
         currentMedications
       } = req.body;
@@ -31,13 +31,13 @@ class DonorController {
       await db.query(
         `INSERT INTO donor_profiles (
           id, user_id, first_name, last_name, date_of_birth, gender, blood_type,
-          weight, aadhar_number, address, city, state, pincode, latitude, longitude,
+          weight, aadhar_number, address, city, district, state, pincode, latitude, longitude,
           max_travel_distance, preferred_time, donation_types, medical_conditions,
           current_medications
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           profileId, userId, firstName, lastName, dateOfBirth, gender, bloodType,
-          weight, aadharNumber, address, city, state, pincode, latitude, longitude,
+          weight, aadharNumber, address, city, district, state, pincode, latitude, longitude,
           maxTravelDistance || 25, preferredTime, JSON.stringify(donationTypes),
           medicalConditions, currentMedications
         ]
@@ -75,10 +75,11 @@ class DonorController {
 
       const allowedFields = [
         'first_name', 'last_name', 'date_of_birth', 'gender', 'blood_type', 'weight', 
-        'aadhar_number', 'address', 'city', 'state', 'pincode',
+        'aadhar_number', 'address', 'city', 'district', 'state', 'pincode',
         'latitude', 'longitude', 'last_donation_date', 'total_donations',
         'max_travel_distance', 'preferred_time', 'donation_types',
-        'medical_conditions', 'current_medications', 'availability_status'
+        'medical_conditions', 'current_medications', 'availability_status',
+        'emergency_contact'
       ];
 
       const updateFields = [];
@@ -162,6 +163,14 @@ class DonorController {
       console.log('After date formatting:', {
         date_of_birth: updates.date_of_birth,
         last_donation_date: updates.last_donation_date
+      });
+
+      // Handle empty strings for text fields - convert to NULL for optional fields
+      const textFields = ['medical_conditions', 'current_medications', 'address', 'emergency_contact', 'aadhar_number'];
+      textFields.forEach(field => {
+        if (updates[field] !== undefined && updates[field] === '') {
+          updates[field] = null;
+        }
       });
 
       Object.keys(updates).forEach(key => {
@@ -457,6 +466,404 @@ class DonorController {
       res.status(500).json({
         success: false,
         message: 'Internal server error while updating availability'
+      });
+    }
+  }
+
+  // Get available donors for users needing help
+  async getAvailableDonors(req, res) {
+    try {
+      const { location, radius = 50, blood_type } = req.query;
+
+      let query = `
+        SELECT 
+          dp.id,
+          dp.user_id,
+          dp.blood_type,
+          dp.city,
+          dp.state,
+          dp.availability_status,
+          dp.last_donation_date,
+          dp.total_donations,
+          dp.latitude,
+          dp.longitude,
+          dp.preferred_time,
+          dp.first_name,
+          dp.last_name,
+          dp.date_of_birth,
+          dp.weight,
+          dp.max_travel_distance,
+          dp.emergency_contact,
+          dp.medical_conditions,
+          u.phone as contact_phone,
+          u.email
+        FROM donor_profiles dp
+        JOIN users u ON dp.user_id = u.id
+        WHERE u.is_active = 1
+          AND dp.is_visible_in_list = 1
+          AND dp.availability_status = 'available'
+      `;
+
+      const queryParams = [];
+
+      if (blood_type) {
+        query += ' AND dp.blood_type = ?';
+        queryParams.push(blood_type);
+      }
+
+      if (location) {
+        query += ' AND (dp.city LIKE ? OR dp.state LIKE ?)';
+        queryParams.push(`%${location}%`, `%${location}%`);
+      }
+
+      query += ` ORDER BY 
+        CASE dp.availability_status WHEN 'available' THEN 1 WHEN 'busy' THEN 2 ELSE 3 END,
+        CASE WHEN dp.city = 'Greater Noida' THEN 1 WHEN dp.city LIKE '%Noida%' THEN 2 ELSE 3 END,
+        dp.total_donations DESC,
+        dp.city ASC`;
+      query += ' LIMIT 20'; // Limit to 20 results
+
+      const donors = await db.query(query, queryParams);
+
+      res.json({
+        success: true,
+        data: {
+          donors: donors.map(donor => {
+            // Calculate distance (mock calculation for now - in production use actual coordinates)
+            const distance_km = Math.random() * 50 + 1; // Random distance between 1-50 km
+            
+            return {
+              id: donor.id,
+              blood_type: donor.blood_type,
+              city: donor.city,
+              state: donor.state,
+              location: donor.city + (donor.state ? `, ${donor.state}` : ''),
+              availability_status: donor.availability_status,
+              last_donation_date: donor.last_donation_date ? new Date(donor.last_donation_date).toISOString().split('T')[0] : null,
+              total_donations: donor.total_donations || 0,
+              distance_km: Math.round(distance_km * 10) / 10,
+              preferred_time: donor.preferred_time || 'anytime',
+              first_name: donor.first_name || 'Anonymous',
+              last_name: donor.last_name || 'Donor',
+              latitude: donor.latitude ? parseFloat(donor.latitude) : null,
+              longitude: donor.longitude ? parseFloat(donor.longitude) : null,
+              date_of_birth: donor.date_of_birth,
+              weight: donor.weight ? parseFloat(donor.weight) : null,
+              max_travel_distance: donor.max_travel_distance,
+              emergency_contact: donor.emergency_contact,
+              medical_conditions: donor.medical_conditions,
+              contact_phone: donor.contact_phone,
+              email: donor.email,
+              can_contact: true
+            };
+          })
+        }
+      });
+
+    } catch (error) {
+      console.error('Get available donors error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Internal server error while fetching available donors'
+      });
+    }
+  }
+
+  // Get all donors for listings
+  async getAllDonors(req, res) {
+    try {
+      const donors = await db.query(`
+        SELECT 
+          u.id,
+          u.email,
+          dp.first_name,
+          dp.last_name,
+          dp.blood_type,
+          dp.city,
+          dp.state,
+          COALESCE(dp.availability_status, 'available') as availability_status,
+          dp.last_donation_date,
+          COALESCE(uv.verification_status, 'pending') as verification_status
+        FROM users u
+        INNER JOIN donor_profiles dp ON u.id = dp.user_id
+        LEFT JOIN user_verifications uv ON u.id = uv.user_id AND uv.verification_type = 'aadhaar'
+        WHERE u.user_type = 'user'
+        ORDER BY dp.created_at DESC
+      `);
+
+      // Map the data to include is_available boolean
+      const mappedDonors = donors.map(donor => ({
+        ...donor,
+        is_available: donor.availability_status === 'available',
+        total_donations: 0 // Default value since we don't track this yet
+      }));
+
+      res.json({
+        success: true,
+        message: 'Donors retrieved successfully',
+        data: mappedDonors
+      });
+
+    } catch (error) {
+      console.error('Get all donors error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Internal server error while fetching donors'
+      });
+    }
+  }
+
+  // Update donor visibility in public list
+  async updateDonorVisibility(req, res) {
+    try {
+      const { userId } = req.user;
+      const { isVisible } = req.body;
+
+      await db.query(
+        'UPDATE donor_profiles SET is_visible_in_list = ? WHERE user_id = ?',
+        [isVisible ? 1 : 0, userId]
+      );
+
+      res.json({
+        success: true,
+        message: `You are now ${isVisible ? 'visible' : 'hidden'} in the public donor list`
+      });
+
+    } catch (error) {
+      console.error('Update donor visibility error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to update visibility settings'
+      });
+    }
+  }
+
+  // Get public requests (donors can see these)
+  async getPublicRequests(req, res) {
+    try {
+      const { userId } = req.user;
+
+      // Get donor's location for proximity matching
+      const donors = await db.query(
+        'SELECT city, district, state, blood_type FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      if (donors.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Donor profile not found'
+        });
+      }
+
+      const donor = donors[0];
+
+      // Get public requests that match donor's blood type and are nearby
+      const requests = await db.query(
+        `SELECT dr.*, hp.hospital_name, hp.city as hospital_city, hp.district as hospital_district, hp.state as hospital_state,
+          hp.address as hospital_address, hp.contact_person_name, hp.phone as hospital_phone,
+          CASE 
+            WHEN hp.city = ? THEN 1
+            WHEN hp.district = ? THEN 2
+            WHEN hp.state = ? THEN 3
+            ELSE 4
+          END as proximity_score
+        FROM donation_requests dr
+        JOIN hospital_profiles hp ON dr.hospital_id = hp.id
+        WHERE dr.is_public = 1
+        AND dr.status = 'active'
+        AND dr.blood_type_needed = ?
+        AND dr.assigned_donor_id IS NULL
+        AND dr.volunteer_donor_id IS NULL
+        ORDER BY proximity_score ASC, 
+          CASE dr.urgency_level
+            WHEN 'critical' THEN 1
+            WHEN 'high' THEN 2
+            WHEN 'medium' THEN 3
+            ELSE 4
+          END,
+          dr.created_at DESC`,
+        [donor.city, donor.district, donor.state, donor.blood_type]
+      );
+
+      res.json({
+        success: true,
+        requests
+      });
+
+    } catch (error) {
+      console.error('Get public requests error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch public requests'
+      });
+    }
+  }
+
+  // Volunteer for a public request
+  async volunteerForRequest(req, res) {
+    try {
+      const { userId } = req.user;
+      const { requestId, preferredDate, preferredTime, notes } = req.body;
+
+      // Get donor profile
+      const donors = await db.query(
+        'SELECT id, blood_type FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      if (donors.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Donor profile not found'
+        });
+      }
+
+      const donorId = donors[0].id;
+
+      // Verify request exists and is public
+      const requests = await db.query(
+        'SELECT * FROM donation_requests WHERE id = ? AND is_public = 1 AND status = \'active\'',
+        [requestId]
+      );
+
+      if (requests.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Request not found or not available for volunteering'
+        });
+      }
+
+      const request = requests[0];
+
+      // Check blood type compatibility
+      if (request.blood_type_needed !== donors[0].blood_type) {
+        return res.status(400).json({
+          success: false,
+          message: 'Blood type mismatch'
+        });
+      }
+
+      // Update request with volunteer
+      await db.query(
+        'UPDATE donation_requests SET volunteer_donor_id = ?, status = \'pending\' WHERE id = ?',
+        [donorId, requestId]
+      );
+
+      res.json({
+        success: true,
+        message: 'Volunteered successfully! Hospital will review and schedule.'
+      });
+
+    } catch (error) {
+      console.error('Volunteer for request error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to volunteer for request'
+      });
+    }
+  }
+
+  // Get donor's assigned and volunteered requests
+  async getMyDonationRequests(req, res) {
+    try {
+      const { userId } = req.user;
+
+      const donors = await db.query(
+        'SELECT id FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      if (donors.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Donor profile not found'
+        });
+      }
+
+      const donorId = donors[0].id;
+
+      // Get both assigned and volunteered requests
+      const requests = await db.query(
+        `SELECT dr.*, hp.hospital_name, hp.city as hospital_city, hp.address as hospital_address,
+          hp.contact_person_name, hp.phone as hospital_phone,
+          CASE 
+            WHEN dr.assigned_donor_id = ? THEN 'assigned'
+            WHEN dr.volunteer_donor_id = ? THEN 'volunteered'
+          END as donation_type
+        FROM donation_requests dr
+        JOIN hospital_profiles hp ON dr.hospital_id = hp.id
+        WHERE (dr.assigned_donor_id = ? OR dr.volunteer_donor_id = ?)
+        ORDER BY dr.created_at DESC`,
+        [donorId, donorId, donorId, donorId]
+      );
+
+      res.json({
+        success: true,
+        requests
+      });
+
+    } catch (error) {
+      console.error('Get my donation requests error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch your donation requests'
+      });
+    }
+  }
+
+  // Get donor's scheduled appointments
+  async getMyAppointments(req, res) {
+    try {
+      const { userId } = req.user;
+
+      // Get donor profile ID
+      const donors = await db.query(
+        'SELECT id FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      if (donors.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Donor profile not found'
+        });
+      }
+
+      const donorId = donors[0].id;
+
+      // Get all appointments for this donor
+      const appointments = await db.query(
+        `SELECT 
+          a.*,
+          hp.hospital_name,
+          hp.address as hospital_address,
+          hp.city as hospital_city,
+          hp.contact_person_name,
+          hp.emergency_contact as hospital_phone,
+          dr.patient_name,
+          dr.blood_type_needed as blood_type,
+          dr.units_needed,
+          dr.urgency_level as urgency,
+          dr.case_description as medical_reason
+        FROM appointments a
+        JOIN hospital_profiles hp ON a.hospital_id = hp.id
+        LEFT JOIN donation_requests dr ON a.donation_request_id = dr.id
+        WHERE a.donor_id = ?
+        ORDER BY a.appointment_date DESC, a.appointment_time DESC`,
+        [donorId]
+      );
+
+      res.json({
+        success: true,
+        appointments
+      });
+
+    } catch (error) {
+      console.error('Get donor appointments error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch appointments'
       });
     }
   }

@@ -6,13 +6,14 @@ import { Analytics } from "@vercel/analytics/next"
 import { Suspense } from "react"
 import { AuthProvider } from "@/lib/auth-context"
 import { Toaster } from "@/components/ui/toaster"
+import { Toaster as SonnerToaster } from "@/components/ui/sonner"
 import { ThemeProvider } from "@/components/theme-provider"
 import { ErrorBoundary } from "@/components/error-boundary"
 import "./globals.css"
 
 export const metadata: Metadata = {
   title: "सहायPath - Healthcare Donation Platform",
-  description: "Connecting blood and organ donors with recipients, hospitals, and NGOs across India",
+  description: "Connecting blood and organ donors with recipients and hospitals across India",
   generator: "v0.app",
 }
 
@@ -34,6 +35,7 @@ export default function RootLayout({
             <AuthProvider>
               <Suspense fallback={null}>{children}</Suspense>
               <Toaster />
+              <SonnerToaster />
             </AuthProvider>
           </ErrorBoundary>
         </ThemeProvider>

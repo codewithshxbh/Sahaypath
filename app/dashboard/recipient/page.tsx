@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -8,6 +8,9 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
+import { useAuth } from "@/lib/auth-context"
+import { api, handleApiError, getNearbyHospitals, createRecipientRequest } from "@/lib/api"
+import { toast } from "sonner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Dialog,
@@ -24,6 +27,7 @@ import {
   MapPin,
   Phone,
   User,
+  Users,
   AlertTriangle,
   CheckCircle,
   Search,
@@ -42,8 +46,37 @@ const urgencyLevels = [
   { value: "routine", label: "Routine (Within 1 week)", color: "green" },
 ]
 
-// Mock data for demonstration
-const mockRequests = [
+// Interface definitions for recipient data
+interface RecipientRequest {
+  id: string
+  type: string
+  bloodType: string
+  urgency: string
+  status: string
+  location: string
+  requestedDate: string
+  requiredBy: string
+  matches?: number
+  description: string
+  patientName?: string
+  patientAge?: string
+  contactPhone?: string
+}
+
+interface DonorMatch {
+  id: string
+  name: string
+  bloodType: string
+  distance: string
+  lastDonation?: string
+  rating?: number
+  donations?: number
+  available: boolean
+  phone?: string
+}
+
+// Demo data for presentation purposes
+const demoRequests: RecipientRequest[] = [
   {
     id: "REQ001",
     type: "Blood Donation",
@@ -51,10 +84,13 @@ const mockRequests = [
     urgency: "critical",
     status: "active",
     location: "AIIMS, New Delhi",
-    requestedDate: "2024-01-15",
-    requiredBy: "2024-01-15",
+    requestedDate: "2024-12-01",
+    requiredBy: "2024-12-02",
     matches: 12,
-    description: "Emergency surgery required for accident victim",
+    description: "Emergency surgery required for accident victim. Patient is in critical condition and needs immediate blood transfusion.",
+    patientName: "Emergency Patient",
+    patientAge: "45",
+    contactPhone: "+91 98765 43210"
   },
   {
     id: "REQ002",
@@ -63,10 +99,13 @@ const mockRequests = [
     urgency: "urgent",
     status: "matched",
     location: "Apollo Hospital, Mumbai",
-    requestedDate: "2024-01-14",
-    requiredBy: "2024-01-16",
+    requestedDate: "2024-11-30",
+    requiredBy: "2024-12-03",
     matches: 5,
-    description: "Cancer patient undergoing chemotherapy",
+    description: "Cancer patient undergoing chemotherapy requires platelet transfusion to continue treatment safely.",
+    patientName: "Cancer Patient",
+    patientAge: "38",
+    contactPhone: "+91 87654 32109"
   },
   {
     id: "REQ003",
@@ -75,20 +114,38 @@ const mockRequests = [
     urgency: "moderate",
     status: "completed",
     location: "Fortis Hospital, Bangalore",
-    requestedDate: "2024-01-10",
-    requiredBy: "2024-01-13",
+    requestedDate: "2024-11-28",
+    requiredBy: "2024-12-01",
     matches: 8,
-    description: "Scheduled surgery preparation",
+    description: "Scheduled surgery preparation. Patient needs blood reserves for upcoming cardiac procedure.",
+    patientName: "Scheduled Patient",
+    patientAge: "62",
+    contactPhone: "+91 76543 21098"
   },
+  {
+    id: "REQ004",
+    type: "Blood Donation",
+    bloodType: "AB+",
+    urgency: "routine",
+    status: "active",
+    location: "Max Hospital, Delhi",
+    requestedDate: "2024-11-29",
+    requiredBy: "2024-12-05",
+    matches: 3,
+    description: "Routine blood requirement for thalassemia patient's regular transfusion schedule.",
+    patientName: "Thalassemia Patient",
+    patientAge: "22",
+    contactPhone: "+91 65432 10987"
+  }
 ]
 
-const mockMatches = [
+const demoMatches: DonorMatch[] = [
   {
     id: "DON001",
     name: "Rajesh Kumar",
     bloodType: "O-",
     distance: "2.5 km",
-    lastDonation: "2023-10-15",
+    lastDonation: "2024-10-15",
     rating: 4.9,
     donations: 12,
     available: true,
@@ -99,22 +156,65 @@ const mockMatches = [
     name: "Priya Sharma",
     bloodType: "O-",
     distance: "4.1 km",
-    lastDonation: "2023-11-20",
+    lastDonation: "2024-11-20",
     rating: 4.8,
     donations: 8,
     available: true,
     phone: "+91 87654 32109",
   },
+  {
+    id: "DON003",
+    name: "Amit Singh",
+    bloodType: "O-",
+    distance: "6.3 km",
+    lastDonation: "2024-09-10",
+    rating: 4.7,
+    donations: 15,
+    available: true,
+    phone: "+91 76543 21098",
+  },
+  {
+    id: "DON004",
+    name: "Neha Patel",
+    bloodType: "B+",
+    distance: "3.2 km",
+    lastDonation: "2024-11-01",
+    rating: 4.9,
+    donations: 6,
+    available: true,
+    phone: "+91 65432 10987",
+  }
 ]
 
 export default function RecipientDashboard() {
+  const { user } = useAuth()
   const [activeTab, setActiveTab] = useState("overview")
   const [isNewRequestOpen, setIsNewRequestOpen] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  
+  // Real data states
+  const [requests, setRequests] = useState<RecipientRequest[]>([])
+  const [matches, setMatches] = useState<DonorMatch[]>([])
+  const [appointments, setAppointments] = useState<any[]>([])
+  const [stats, setStats] = useState({
+    totalRequests: 0,
+    activeRequests: 0,
+    matchedRequests: 0,
+    completedRequests: 0
+  })
+  const [nearbyHospitals, setNearbyHospitals] = useState<any[]>([])
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string>("")
+  const [isFetchingHospitals, setIsFetchingHospitals] = useState(false)
+  
   const [newRequest, setNewRequest] = useState({
     type: "",
     bloodType: "",
     urgency: "",
-    location: "",
+    city: "",
+    district: "",
+    state: "",
+    pincode: "",
     requiredBy: "",
     description: "",
     patientName: "",
@@ -123,22 +223,171 @@ export default function RecipientDashboard() {
     contactPhone: "",
   })
 
-  const handleNewRequestSubmit = () => {
-    console.log("New request:", newRequest)
-    setIsNewRequestOpen(false)
-    // Reset form
-    setNewRequest({
-      type: "",
-      bloodType: "",
-      urgency: "",
-      location: "",
-      requiredBy: "",
-      description: "",
-      patientName: "",
-      patientAge: "",
-      contactPerson: "",
-      contactPhone: "",
-    })
+  // Load recipient data on component mount
+  useEffect(() => {
+    loadRecipientData()
+  }, [])
+
+  const loadRecipientData = async () => {
+    try {
+      setIsLoading(true)
+      // Load appointments
+      const appointmentData = await api.getRequesterAppointments()
+      setAppointments(appointmentData)
+      
+      // Update stats
+      setStats(prev => ({
+        ...prev,
+        totalRequests: requests.length,
+        activeRequests: requests.filter(r => r.status === 'active').length,
+        matchedRequests: requests.filter(r => r.status === 'matched').length,
+        completedRequests: requests.filter(r => r.status === 'completed').length
+      }))
+    } catch (error) {
+      console.error('Failed to load recipient data:', error)
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  // Fetch nearby hospitals when location and blood type are provided
+  useEffect(() => {
+    const fetchHospitals = async () => {
+      if (newRequest.city && newRequest.district && newRequest.state && newRequest.bloodType) {
+        setIsFetchingHospitals(true)
+        try {
+          const hospitals = await getNearbyHospitals(
+            newRequest.city,
+            newRequest.district,
+            newRequest.state,
+            newRequest.bloodType
+          ) as any[]
+          setNearbyHospitals(hospitals)
+          if (hospitals.length > 0) {
+            // Auto-select the first (closest) hospital
+            setSelectedHospitalId(hospitals[0].id)
+          }
+        } catch (error) {
+          console.error("Failed to fetch nearby hospitals:", error)
+          setNearbyHospitals([])
+        } finally {
+          setIsFetchingHospitals(false)
+        }
+      } else {
+        setNearbyHospitals([])
+        setSelectedHospitalId("")
+      }
+    }
+
+    // Debounce the hospital fetch
+    const timeoutId = setTimeout(fetchHospitals, 500)
+    return () => clearTimeout(timeoutId)
+  }, [newRequest.city, newRequest.district, newRequest.state, newRequest.bloodType])
+
+  const loadRecipientData = async () => {
+    try {
+      setIsLoading(true)
+      
+      // Simulate API loading delay for demo
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      
+      // Use demo data for presentation
+      setRequests(demoRequests)
+      setMatches(demoMatches)
+      
+      // Calculate stats from demo data
+      const totalRequests = demoRequests.length
+      const activeRequests = demoRequests.filter(r => r.status === 'active').length
+      const matchedRequests = demoRequests.filter(r => r.status === 'matched').length
+      const completedRequests = demoRequests.filter(r => r.status === 'completed').length
+      
+      setStats({
+        totalRequests,
+        activeRequests,
+        matchedRequests,
+        completedRequests
+      })
+      
+    } catch (error) {
+      handleApiError(error as Error, "Failed to load recipient data")
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleNewRequestSubmit = async () => {
+    if (!user) {
+      toast.error("Please sign in to submit a request")
+      return
+    }
+
+    if (!newRequest.type || !newRequest.bloodType || !newRequest.urgency || !newRequest.description) {
+      toast.error("Please fill in all required fields")
+      return
+    }
+
+    if (!selectedHospitalId) {
+      toast.error("Please select a hospital to send your request to")
+      return
+    }
+
+    console.log('Form data:', newRequest)
+    console.log('Selected hospital:', selectedHospitalId)
+
+    setIsSubmitting(true)
+    try {
+      const requestPayload = {
+        hospitalId: selectedHospitalId,
+        bloodType: newRequest.bloodType,
+        patientName: newRequest.patientName || 'Patient',
+        patientAge: parseInt(newRequest.patientAge) || 0,
+        unitsNeeded: 1,
+        urgency: newRequest.urgency,
+        medicalReason: newRequest.description,
+        requiredBy: newRequest.requiredBy || new Date().toISOString(),
+        contactPerson: newRequest.contactPerson || user.name || 'Contact',
+        contactPhone: newRequest.contactPhone || user.phone || '0000000000',
+      }
+      
+      console.log('Sending request payload:', requestPayload)
+      
+      // Submit request to selected hospital
+      const response = await createRecipientRequest(requestPayload)
+      
+      console.log('Request submitted successfully:', response)
+      toast.success("Request submitted successfully! The hospital will review your request.")
+      setIsNewRequestOpen(false)
+      
+      // Reset form
+      setNewRequest({
+        type: "",
+        bloodType: "",
+        urgency: "",
+        city: "",
+        district: "",
+        state: "",
+        pincode: "",
+        requiredBy: "",
+        description: "",
+        patientName: "",
+        patientAge: "",
+        contactPerson: "",
+        contactPhone: "",
+      })
+      setNearbyHospitals([])
+      setSelectedHospitalId("")
+      
+      // Reload data
+      loadRecipientData()
+      
+    } catch (error: any) {
+      console.error('Failed to submit request:', error)
+      const errorMessage = error?.message || error?.toString() || 'Failed to submit request'
+      toast.error(`Error: ${errorMessage}`)
+      alert(`Debug Error Details:\n${JSON.stringify(error, null, 2)}`)
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const getUrgencyColor = (urgency: string) => {
@@ -288,15 +537,86 @@ export default function RecipientDashboard() {
                     </div>
                   </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="location">Hospital/Location *</Label>
-                    <Input
-                      id="location"
-                      value={newRequest.location}
-                      onChange={(e) => setNewRequest((prev) => ({ ...prev, location: e.target.value }))}
-                      placeholder="Enter hospital name and address"
-                    />
+                  <div className="grid md:grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="city">City *</Label>
+                      <Input
+                        id="city"
+                        value={newRequest.city}
+                        onChange={(e) => setNewRequest((prev) => ({ ...prev, city: e.target.value }))}
+                        placeholder="Enter city"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="district">District *</Label>
+                      <Input
+                        id="district"
+                        value={newRequest.district}
+                        onChange={(e) => setNewRequest((prev) => ({ ...prev, district: e.target.value }))}
+                        placeholder="Enter district"
+                      />
+                    </div>
                   </div>
+
+                  <div className="grid md:grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="state">State *</Label>
+                      <Input
+                        id="state"
+                        value={newRequest.state}
+                        onChange={(e) => setNewRequest((prev) => ({ ...prev, state: e.target.value }))}
+                        placeholder="Enter state"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="pincode">Pincode *</Label>
+                      <Input
+                        id="pincode"
+                        value={newRequest.pincode}
+                        onChange={(e) => setNewRequest((prev) => ({ ...prev, pincode: e.target.value }))}
+                        placeholder="Enter pincode"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Hospital Selection Section */}
+                  {(nearbyHospitals.length > 0 || isFetchingHospitals) && (
+                    <div className="space-y-2 border-t pt-4">
+                      <Label htmlFor="hospital">Select Hospital *</Label>
+                      {isFetchingHospitals ? (
+                        <div className="flex items-center justify-center p-4 text-sm text-muted-foreground">
+                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary mr-2"></div>
+                          Finding nearby hospitals...
+                        </div>
+                      ) : (
+                        <>
+                          <Select
+                            value={selectedHospitalId}
+                            onValueChange={setSelectedHospitalId}
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select a hospital" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {nearbyHospitals.map((hospital) => (
+                                <SelectItem key={hospital.id} value={hospital.id}>
+                                  <div className="flex flex-col">
+                                    <span className="font-medium">{hospital.name}</span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {hospital.city}, {hospital.district} - {hospital.proximity_score === 1 ? 'Same City' : hospital.proximity_score === 2 ? 'Same District' : 'Same State'}
+                                    </span>
+                                  </div>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {nearbyHospitals.length} hospital(s) found nearby. Closest hospitals are shown first.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   <div className="grid md:grid-cols-2 gap-4">
                     <div className="space-y-2">
@@ -353,11 +673,18 @@ export default function RecipientDashboard() {
                   </div>
 
                   <div className="flex justify-end space-x-2">
-                    <Button variant="outline" onClick={() => setIsNewRequestOpen(false)}>
+                    <Button variant="outline" onClick={() => setIsNewRequestOpen(false)} disabled={isSubmitting}>
                       Cancel
                     </Button>
-                    <Button onClick={handleNewRequestSubmit} className="bg-accent hover:bg-accent/90">
-                      Submit Request
+                    <Button onClick={handleNewRequestSubmit} className="bg-accent hover:bg-accent/90" disabled={isSubmitting}>
+                      {isSubmitting ? (
+                        <>
+                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                          Submitting...
+                        </>
+                      ) : (
+                        "Submit Request"
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -416,8 +743,15 @@ export default function RecipientDashboard() {
 
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="overview">My Requests</TabsTrigger>
+            <TabsTrigger value="appointments">
+              <Calendar className="h-4 w-4 mr-2" />
+              Appointments
+              {appointments.length > 0 && (
+                <Badge className="ml-2 bg-red-500">{appointments.length}</Badge>
+              )}
+            </TabsTrigger>
             <TabsTrigger value="matches">Available Matches</TabsTrigger>
             <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
@@ -438,9 +772,25 @@ export default function RecipientDashboard() {
             </div>
 
             <div className="grid gap-6">
-              {mockRequests
-                .filter((req) => req.status === "active" || req.status === "matched")
-                .map((request) => (
+              {isLoading ? (
+                <div className="text-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto"></div>
+                  <p className="mt-2 text-muted-foreground">Loading requests...</p>
+                </div>
+              ) : requests.length === 0 ? (
+                <div className="text-center py-12">
+                  <Heart className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold mb-2">No active requests</h3>
+                  <p className="text-muted-foreground mb-4">Create your first donation request to get started</p>
+                  <Button onClick={() => setIsNewRequestOpen(true)} className="bg-accent hover:bg-accent/90">
+                    <Plus className="mr-2 h-4 w-4" />
+                    Create Request
+                  </Button>
+                </div>
+              ) : (
+                requests
+                  .filter((req: RecipientRequest) => req.status === "active" || req.status === "matched")
+                  .map((request: RecipientRequest) => (
                   <Card key={request.id} className="border-l-4 border-l-primary">
                     <CardHeader>
                       <div className="flex items-start justify-between">
@@ -488,7 +838,110 @@ export default function RecipientDashboard() {
                       </div>
                     </CardContent>
                   </Card>
-                ))}
+                ))
+              )}
+            </div>
+          </TabsContent>
+
+          <TabsContent value="appointments" className="space-y-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-2xl font-semibold">Scheduled Appointments</h2>
+            </div>
+
+            <div className="grid gap-6">
+              {isLoading ? (
+                <div className="text-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto"></div>
+                  <p className="mt-2 text-muted-foreground">Loading appointments...</p>
+                </div>
+              ) : appointments.length === 0 ? (
+                <div className="text-center py-12">
+                  <Calendar className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold mb-2">No scheduled appointments</h3>
+                  <p className="text-muted-foreground">Your donation appointments will appear here once scheduled</p>
+                </div>
+              ) : (
+                appointments.map((appointment) => (
+                  <Card key={appointment.id} className="border-l-4 border-l-green-500">
+                    <CardHeader>
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <CardTitle className="flex items-center gap-2">
+                            <Calendar className="h-5 w-5 text-green-600" />
+                            {appointment.hospital_name}
+                            <Badge variant={appointment.status === 'scheduled' ? 'default' : 'secondary'}>
+                              {appointment.status}
+                            </Badge>
+                          </CardTitle>
+                          <CardDescription>
+                            {new Date(appointment.appointment_date).toLocaleDateString()} at {appointment.appointment_time}
+                          </CardDescription>
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <div className="grid md:grid-cols-2 gap-4">
+                        <div className="space-y-3">
+                          <div className="flex items-start gap-2">
+                            <MapPin className="h-4 w-4 text-muted-foreground mt-0.5" />
+                            <div>
+                              <p className="text-sm font-medium">Hospital Address</p>
+                              <p className="text-sm text-muted-foreground">{appointment.hospital_address}</p>
+                              <p className="text-sm text-muted-foreground">{appointment.hospital_city}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <Phone className="h-4 w-4 text-muted-foreground mt-0.5" />
+                            <div>
+                              <p className="text-sm font-medium">Contact</p>
+                              <p className="text-sm text-muted-foreground">{appointment.contact_person_name}</p>
+                              <p className="text-sm text-muted-foreground">{appointment.hospital_phone}</p>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="space-y-3">
+                          {appointment.donor_first_name && (
+                            <div className="flex items-start gap-2">
+                              <User className="h-4 w-4 text-muted-foreground mt-0.5" />
+                              <div>
+                                <p className="text-sm font-medium">Donor</p>
+                                <p className="text-sm text-muted-foreground">
+                                  {appointment.donor_first_name} {appointment.donor_last_name}
+                                </p>
+                                <p className="text-sm text-muted-foreground">{appointment.donor_phone}</p>
+                              </div>
+                            </div>
+                          )}
+                          <div className="flex items-start gap-2">
+                            <Droplets className="h-4 w-4 text-muted-foreground mt-0.5" />
+                            <div>
+                              <p className="text-sm font-medium">Request Details</p>
+                              <p className="text-sm text-muted-foreground">
+                                Blood Type: {appointment.blood_type} • {appointment.units_needed} unit(s)
+                              </p>
+                              <p className="text-sm text-muted-foreground">
+                                Urgency: <Badge variant="outline" className="ml-1">{appointment.urgency}</Badge>
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      {appointment.notes && (
+                        <div className="bg-blue-50 p-3 rounded-lg">
+                          <p className="text-sm font-medium text-blue-900 mb-1">Additional Notes</p>
+                          <p className="text-sm text-blue-700">{appointment.notes}</p>
+                        </div>
+                      )}
+                      {appointment.medical_reason && (
+                        <div className="bg-yellow-50 p-3 rounded-lg">
+                          <p className="text-sm font-medium text-yellow-900 mb-1">Medical Reason</p>
+                          <p className="text-sm text-yellow-700">{appointment.medical_reason}</p>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                ))
+              )}
             </div>
           </TabsContent>
 
@@ -510,7 +963,19 @@ export default function RecipientDashboard() {
             </div>
 
             <div className="grid md:grid-cols-2 gap-6">
-              {mockMatches.map((donor) => (
+              {isLoading ? (
+                <div className="text-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto"></div>
+                  <p className="mt-2 text-muted-foreground">Loading matches...</p>
+                </div>
+              ) : matches.length === 0 ? (
+                <div className="text-center py-12">
+                  <Users className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold mb-2">No matches found</h3>
+                  <p className="text-muted-foreground">Create a request to find compatible donors in your area</p>
+                </div>
+              ) : (
+                matches.map((donor) => (
                 <Card key={donor.id} className="hover:shadow-md transition-shadow">
                   <CardHeader>
                     <div className="flex items-start justify-between">
@@ -534,7 +999,7 @@ export default function RecipientDashboard() {
                     <div className="space-y-3">
                       <div className="flex items-center justify-between text-sm">
                         <span className="text-muted-foreground">Last Donation:</span>
-                        <span>{new Date(donor.lastDonation).toLocaleDateString()}</span>
+                        <span>{donor.lastDonation ? new Date(donor.lastDonation).toLocaleDateString() : 'N/A'}</span>
                       </div>
                       <div className="flex items-center justify-between text-sm">
                         <span className="text-muted-foreground">Availability:</span>
@@ -554,7 +1019,8 @@ export default function RecipientDashboard() {
                     </div>
                   </CardContent>
                 </Card>
-              ))}
+                ))
+              )}
             </div>
           </TabsContent>
 
@@ -562,7 +1028,19 @@ export default function RecipientDashboard() {
             <h2 className="text-2xl font-semibold">Request History</h2>
 
             <div className="grid gap-4">
-              {mockRequests.map((request) => (
+              {isLoading ? (
+                <div className="text-center py-8">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto"></div>
+                  <p className="mt-2 text-muted-foreground">Loading history...</p>
+                </div>
+              ) : requests.length === 0 ? (
+                <div className="text-center py-12">
+                  <Clock className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold mb-2">No history available</h3>
+                  <p className="text-muted-foreground">Your completed requests will appear here</p>
+                </div>
+              ) : (
+                requests.map((request: RecipientRequest) => (
                 <Card key={request.id} className={`${request.status === "completed" ? "bg-muted/30" : ""}`}>
                   <CardContent className="p-4">
                     <div className="flex items-center justify-between">
@@ -585,7 +1063,8 @@ export default function RecipientDashboard() {
                     </div>
                   </CardContent>
                 </Card>
-              ))}
+                ))
+              )}
             </div>
           </TabsContent>
         </Tabs>

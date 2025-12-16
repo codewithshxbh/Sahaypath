@@ -149,7 +149,7 @@ class AuthController {
       // Get profile-specific data based on user type
       let profileData = null;
       
-      if (user.user_type === 'donor') {
+      if (user.user_type === 'user') {
         const donors = await db.query(
           'SELECT * FROM donor_profiles WHERE user_id = ?',
           [userId]

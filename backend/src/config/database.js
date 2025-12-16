@@ -45,6 +45,16 @@ class Database {
     }
   }
 
+  async queryRaw(sql, params = []) {
+    try {
+      const [rows] = await this.pool.query(sql, params);
+      return rows;
+    } catch (error) {
+      console.error('Database queryRaw error:', error);
+      throw error;
+    }
+  }
+
   async transaction(callback) {
     const connection = await this.pool.getConnection();
     try {

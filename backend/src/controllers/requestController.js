@@ -41,12 +41,12 @@ class RequestController {
       const requestId = uuidv4();
       await db.query(
         `INSERT INTO donation_requests (
-          id, hospital_id, patient_name, patient_id, blood_type, units_needed,
-          urgency, department, requesting_doctor, medical_reason, required_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, hospital_id, patient_name, patient_age, patient_gender, blood_type_needed, units_needed,
+          urgency_level, case_description, contact_person, contact_phone, required_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          requestId, hospitalId, patientName, patientId, bloodType, unitsNeeded,
-          urgency, department, requestingDoctor, medicalReason, requiredBy
+          requestId, hospitalId, patientName, 25, 'unknown', bloodType, unitsNeeded,
+          urgency, medicalReason, requestingDoctor, '9999999999', requiredBy
         ]
       );
 
@@ -136,8 +136,8 @@ class RequestController {
 
       // Build dynamic update query
       const allowedFields = [
-        'patient_name', 'patient_id', 'units_needed', 'urgency',
-        'department', 'requesting_doctor', 'medical_reason', 'required_by', 'status'
+        'patient_name', 'patient_age', 'patient_gender', 'units_needed', 'urgency_level',
+        'case_description', 'contact_person', 'contact_phone', 'required_by', 'status'
       ];
 
       const updateFields = [];
@@ -403,29 +403,29 @@ class RequestController {
       const requests = await db.query(`
         SELECT 
           dr.id,
-          dr.blood_type,
+          dr.patient_name,
+          dr.blood_type_needed as blood_type,
           dr.units_needed,
-          dr.urgency,
-          dr.description,
+          dr.urgency_level as urgency,
+          dr.case_description as medical_reason,
+          dr.contact_person as doctor_name,
           dr.created_at,
           dr.required_by,
           hp.hospital_name,
           hp.address as hospital_address,
-          hp.contact_phone
+          hp.city as hospital_city,
+          hp.contact_person_name
         FROM donation_requests dr
         JOIN hospital_profiles hp ON dr.hospital_id = hp.id
-        WHERE dr.blood_type = ? 
+        WHERE dr.blood_type_needed = ?
         AND dr.status = 'active'
         AND dr.required_by > NOW()
         ORDER BY 
-          CASE dr.urgency 
-            WHEN 'critical' THEN 1 
-            WHEN 'high' THEN 2 
-            WHEN 'medium' THEN 3 
-            WHEN 'low' THEN 4 
-          END,
+          dr.required_by ASC,
+          CASE dr.urgency_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+          hp.hospital_name ASC,
           dr.created_at DESC
-        LIMIT 10
+        LIMIT 20
       `, [bloodType]);
 
       res.json({
@@ -439,6 +439,269 @@ class RequestController {
       res.status(500).json({
         success: false,
         message: 'Internal server error while fetching nearby requests'
+      });
+    }
+  }
+
+  // Create donation request from donor (sent to hospital for approval)
+  async createDonorRequest(req, res) {
+    try {
+      const { userId } = req.user;
+      const {
+        bloodType, unitsNeeded, urgencyLevel, medicalReason, 
+        preferredLocation, donorPhone, patientAge
+      } = req.body;
+
+      // Get donor profile
+      const donors = await db.query(
+        'SELECT id, city, state FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      if (donors.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'Donor profile not found'
+        });
+      }
+
+      const donor = donors[0];
+
+      // Find nearest hospital in preferred location
+      const hospitals = await db.query(
+        'SELECT id FROM hospital_profiles WHERE city LIKE ? ORDER BY id LIMIT 1',
+        [`%${preferredLocation}%`]
+      );
+
+      if (hospitals.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'No hospitals found in the preferred location'
+        });
+      }
+
+      const preferredHospitalId = hospitals[0].id;
+
+      // Create donation request (goes to hospital for approval)
+      const requestId = uuidv4();
+      await db.query(
+        `INSERT INTO donation_requests (
+          id, hospital_id, requester_id, patient_name, patient_age, patient_gender, blood_type_needed, 
+          units_needed, urgency_level, case_description, contact_person, contact_phone, required_by, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          requestId, preferredHospitalId, donor.id, 'Anonymous Patient', 25, 'unknown',
+          bloodType, unitsNeeded, urgencyLevel, medicalReason, 'Self-request', '9999999999',
+          new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days from now
+          'active'
+        ]
+      );
+
+      res.status(201).json({
+        success: true,
+        message: 'Donation request submitted to hospital for approval. You will be notified within 5 days.',
+        data: { requestId }
+      });
+
+    } catch (error) {
+      console.error('Create donor request error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Internal server error while creating donation request'
+      });
+    }
+  }
+
+  // Get all donation requests (for public viewing)
+  async getDonationRequests(req, res) {
+    try {
+      const requests = await db.query(`
+        SELECT 
+          dr.id,
+          dr.patient_name,
+          dr.blood_type_needed as blood_type,
+          dr.units_needed,
+          dr.urgency_level as urgency,
+          dr.case_description as medical_reason,
+          dr.contact_person as doctor_name,
+          dr.created_at,
+          dr.required_by,
+          dr.status,
+          hp.hospital_name,
+          hp.address as hospital_address,
+          hp.city as hospital_city,
+          hp.contact_person_name
+        FROM donation_requests dr
+        JOIN hospital_profiles hp ON dr.hospital_id = hp.id
+        WHERE dr.required_by > NOW()
+        ORDER BY 
+          dr.required_by ASC,
+          CASE dr.urgency_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+          hp.hospital_name ASC,
+          hp.city ASC,
+          dr.created_at DESC
+        LIMIT 50
+      `);
+
+      res.json({
+        success: true,
+        data: requests,
+        total: requests.length
+      });
+
+    } catch (error) {
+      console.error('Get donation requests error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Internal server error while fetching donation requests'
+      });
+    }
+  }
+
+  // Get user's appointments as a requester
+  async getMyAppointments(req, res) {
+    try {
+      const { userId } = req.user;
+      console.log('🔍 getMyAppointments called for userId:', userId);
+
+      // Get donor profile for this user
+      const donorProfiles = await db.query(
+        'SELECT id FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      let appointments = [];
+
+      if (donorProfiles.length > 0) {
+        const donorProfileId = donorProfiles[0].id;
+        console.log('👤 Donor profile found:', donorProfileId);
+
+        // First, check how many appointments exist in total
+        const allAppointments = await db.query('SELECT COUNT(*) as count FROM appointments');
+        console.log('📊 Total appointments in database:', allAppointments[0].count);
+
+        // Check appointments with this donor_id
+        const appointmentsForDonor = await db.query(
+          'SELECT COUNT(*) as count FROM appointments WHERE donor_id = ?',
+          [donorProfileId]
+        );
+        console.log('🎯 Appointments for this donor_id:', appointmentsForDonor[0].count);
+
+        // Check requests created by this user
+        const requestsByUser = await db.query(
+          'SELECT id, patient_name, blood_type_needed FROM donation_requests WHERE requester_id = ?',
+          [donorProfileId]
+        );
+        console.log('📝 Requests by this user:', requestsByUser.length, requestsByUser);
+
+        // Get all appointments for:
+        // 1. Requests created by this user (as requester)
+        // 2. Appointments where this user is the donor
+        appointments = await db.query(
+          `SELECT 
+            a.*,
+            hp.hospital_name,
+            hp.address as hospital_address,
+            hp.city as hospital_city,
+            hp.contact_person_name,
+            hp.emergency_contact as hospital_phone,
+            dr.patient_name,
+            dr.blood_type_needed as blood_type,
+            dr.units_needed,
+            dr.urgency_level as urgency,
+            dr.case_description as medical_reason,
+            dp.first_name as donor_first_name,
+            dp.last_name as donor_last_name,
+            u.phone as donor_phone
+          FROM appointments a
+          JOIN hospital_profiles hp ON a.hospital_id = hp.id
+          LEFT JOIN donation_requests dr ON a.donation_request_id = dr.id
+          LEFT JOIN donor_profiles dp ON a.donor_id = dp.id
+          LEFT JOIN users u ON dp.user_id = u.id
+          WHERE a.donation_request_id IN (
+            SELECT id FROM donation_requests WHERE requester_id = ?
+          )
+          OR a.donor_id = ?
+          ORDER BY a.appointment_date DESC, a.appointment_time DESC`,
+          [donorProfileId, donorProfileId]
+        );
+        
+        console.log(`📅 Found ${appointments.length} appointments for user ${userId} (donor profile: ${donorProfileId})`);
+        if (appointments.length > 0) {
+          console.log('📋 Sample appointment:', {
+            id: appointments[0].id,
+            date: appointments[0].appointment_date,
+            time: appointments[0].appointment_time,
+            status: appointments[0].status,
+            hospital: appointments[0].hospital_name,
+            donation_request_id: appointments[0].donation_request_id,
+            donor_id: appointments[0].donor_id
+          });
+        }
+      } else {
+        console.log('❌ No donor profile found for user:', userId);
+      }
+
+      res.json({
+        success: true,
+        appointments
+      });
+
+    } catch (error) {
+      console.error('Get requester appointments error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch appointments'
+      });
+    }
+  }
+
+  // Get user's own donation requests (as a requester/recipient)
+  async getMyRequests(req, res) {
+    try {
+      const { userId } = req.user;
+      console.log('📋 getMyRequests called for userId:', userId);
+
+      // Get donor profile ID for this user
+      const donorProfile = await db.query(
+        'SELECT id FROM donor_profiles WHERE user_id = ?',
+        [userId]
+      );
+
+      console.log('👤 Donor profile found:', donorProfile.length > 0 ? donorProfile[0].id : 'none');
+
+      if (donorProfile.length === 0) {
+        console.log('⚠️ No donor profile found, returning empty array');
+        return res.json([]);
+      }
+
+      const donorProfileId = donorProfile[0].id;
+
+      // Get all donation requests created by this user
+      const requests = await db.query(
+        `SELECT 
+          dr.*,
+          hp.hospital_name,
+          hp.city as hospital_city,
+          hp.address as hospital_address,
+          dp.first_name as donor_first_name,
+          dp.last_name as donor_last_name
+        FROM donation_requests dr
+        JOIN hospital_profiles hp ON dr.hospital_id = hp.id
+        LEFT JOIN donor_profiles dp ON (dr.assigned_donor_id = dp.id OR dr.volunteer_donor_id = dp.id)
+        WHERE dr.requester_id = ?
+        ORDER BY dr.created_at DESC`,
+        [donorProfileId]
+      );
+
+      console.log('✅ Found', requests.length, 'requests for requester_id:', donorProfileId);
+      res.json(requests);
+
+    } catch (error) {
+      console.error('Get my requests error:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch your requests'
       });
     }
   }

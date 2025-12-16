@@ -45,7 +45,7 @@ async function migrate() {
     console.log('✅ Connected to database:', process.env.DB_NAME);
     
     // Read and execute the schema
-    const schemaPath = path.join(__dirname, 'schema-tables.sql');
+    const schemaPath = path.join(__dirname, 'schema.sql');
     const schema = await fs.readFile(schemaPath, 'utf8');
     
     // Split into individual CREATE TABLE statements

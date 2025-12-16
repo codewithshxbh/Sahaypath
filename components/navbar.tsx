@@ -43,20 +43,16 @@ export function Navbar() {
           </div>
 
           <div className="flex items-center gap-4">
+            {user?.role !== 'hospital' && (
             <nav className="hidden md:flex items-center space-x-8">
-              <Link
-                href={isAuthenticated ? "/dashboard" : "/"}
-                className="text-white/90 hover:text-white transition-colors font-medium"
-              >
-                {isAuthenticated ? "Dashboard" : "Home"}
-              </Link>
               <Link href="/donors" className="text-white/90 hover:text-white transition-colors font-medium">
-                For Donors
+                Donors
               </Link>
               <Link href="/needy" className="text-white/90 hover:text-white transition-colors font-medium">
-                For Needy
+                Requests
               </Link>
             </nav>
+            )}
 
             {/* Mobile menu button */}
             <button
@@ -91,6 +87,14 @@ export function Navbar() {
                   <DropdownMenuItem asChild>
                     <Link href="/profile">Profile Settings</Link>
                   </DropdownMenuItem>
+                  {user?.email === "admin@sahaypath.com" && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem asChild>
+                        <Link href="/admin" className="text-purple-600 font-medium">Admin Panel</Link>
+                      </DropdownMenuItem>
+                    </>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={handleLogout} className="text-red-600">
                     <LogOut className="h-4 w-4 mr-2" />
@@ -133,20 +137,24 @@ export function Navbar() {
               >
                 {isAuthenticated ? "Dashboard" : "Home"}
               </Link>
+              {user?.role !== 'hospital' && (
+              <>
               <Link
                 href="/donors"
                 className="block px-3 py-2 text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors font-medium"
                 onClick={closeMobileMenu}
               >
-                For Donors
+                Donors
               </Link>
               <Link
                 href="/needy"
                 className="block px-3 py-2 text-white/90 hover:text-white hover:bg-white/10 rounded-md transition-colors font-medium"
                 onClick={closeMobileMenu}
               >
-                For Needy
+                Requests
               </Link>
+              </>
+              )}
               
               {/* Mobile search */}
               <div className="px-3 py-2">

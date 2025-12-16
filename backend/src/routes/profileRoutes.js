@@ -3,8 +3,8 @@ const router = express.Router();
 const profileController = require('../controllers/profileController');
 const { authMiddleware } = require('../middleware/auth');
 
-// Auto-list user as available for help
-router.post('/auto-list', authMiddleware, profileController.autoList);
+// Update user availability status
+router.put('/availability', authMiddleware, profileController.updateAvailability);
 
 // Get current user profile
 router.get('/', authMiddleware, profileController.getProfile);

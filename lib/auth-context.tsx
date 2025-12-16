@@ -62,18 +62,26 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     try {
       setError(null)
       if (authUtils.isAuthenticated()) {
+        // Check for legacy token with old user types
+        const storedUser = authUtils.getCurrentUser()
+        if (storedUser && (storedUser.role === 'donor' || storedUser.role === 'recipient')) {
+          console.log('🔄 Detected legacy token with old user type, logging out for re-authentication')
+          await logout()
+          setError('Please log in again to continue with the updated system')
+          return
+        }
+
         // Verify token with server to ensure it's still valid
         const verifiedUser = await api.verifyToken()
         if (verifiedUser) {
           // Get stored user data to preserve missing fields
-          const storedUser = authUtils.getCurrentUser()
           
           // Map backend user format to frontend format
           const user: User = {
             id: verifiedUser.id,
             email: verifiedUser.email,
             name: verifiedUser.name || storedUser?.name || verifiedUser.email.split('@')[0],
-            role: (verifiedUser as any).user_type as 'donor' | 'recipient' | 'hospital' | 'ngo',
+            role: (verifiedUser as any).user_type as 'user' | 'hospital' | 'admin',
             created_at: verifiedUser.created_at || storedUser?.created_at || new Date().toISOString(),
             phone: verifiedUser.phone || storedUser?.phone
           }
@@ -101,7 +109,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const loadUserProfile = async (role: string) => {
     try {
       let profileData
-      if (role === 'donor' || role === 'recipient') {
+      if (role === 'user') {
         profileData = await api.getDonorProfile()
       } else if (role === 'hospital') {
         profileData = await api.getHospitalProfile()

@@ -176,78 +176,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Quick Actions Section */}
-      <section className="py-16 px-6 bg-gradient-to-r from-blue-500 to-purple-600">
-        <div className="container mx-auto text-center">
-          <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
-            Ready to Make a Difference?
-          </h2>
-          <p className="text-xl text-blue-100 mb-8 max-w-2xl mx-auto">
-            Join our community and start saving lives today
-          </p>
-          
-          <div className="grid md:grid-cols-2 gap-6 max-w-4xl mx-auto">
-            {/* Donor Card */}
-            <Card className="overflow-hidden border-0 shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-              <CardContent className="p-8 text-center bg-gradient-to-br from-green-50 to-green-100">
-                <div className="bg-green-500 text-white rounded-full w-16 h-16 flex items-center justify-center mx-auto mb-6">
-                  <Heart className="h-8 w-8" />
-                </div>
-                <h3 className="text-2xl font-bold text-green-800 mb-3">Become a Donor</h3>
-                <p className="text-green-700 mb-6">
-                  Save lives by donating blood, platelets, or registering for organ donation
-                </p>
-                <div className="space-y-3">
-                  <Link href="/donors">
-                    <Button size="lg" className="w-full bg-green-600 hover:bg-green-700">
-                      View Donation Requests
-                    </Button>
-                  </Link>
-                  <Link href="/auth/signup">
-                    <Button size="lg" variant="outline" className="w-full border-green-600 text-green-600 hover:bg-green-50">
-                      Sign Up to Donate
-                    </Button>
-                  </Link>
-                </div>
-              </CardContent>
-            </Card>
 
-            {/* Recipient Card */}
-            <Card className="overflow-hidden border-0 shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
-              <CardContent className="p-8 text-center bg-gradient-to-br from-red-50 to-red-100">
-                <div className="bg-red-500 text-white rounded-full w-16 h-16 flex items-center justify-center mx-auto mb-6">
-                  <Users className="h-8 w-8" />
-                </div>
-                <h3 className="text-2xl font-bold text-red-800 mb-3">Need Help?</h3>
-                <p className="text-red-700 mb-6">
-                  Get connected with donors and receive the medical assistance you need
-                </p>
-                <div className="space-y-3">
-                  <Link href="/needy">
-                    <Button size="lg" className="w-full bg-red-600 hover:bg-red-700">
-                      Browse Available Help
-                    </Button>
-                  </Link>
-                  <Link href="/auth/signup">
-                    <Button size="lg" variant="outline" className="w-full border-red-600 text-red-600 hover:bg-red-50">
-                      Sign Up for Help
-                    </Button>
-                  </Link>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-          
-          <div className="mt-12">
-            <p className="text-blue-100 text-lg">
-              Already have an account?{' '}
-              <Link href="/auth/signin" className="text-white font-semibold hover:underline">
-                Sign In
-              </Link>
-            </p>
-          </div>
-        </div>
-      </section>
 
       <section className="py-24 px-6 bg-gradient-to-br from-blue-50 via-white to-blue-50">
         <div className="container mx-auto">
@@ -422,7 +351,7 @@ export default function HomePage() {
             </div>
           </div>
           <div className="border-t border-gray-800 mt-12 pt-8 text-center text-gray-400">
-            <p>&copy; 2024 सहायPath. All rights reserved. Built with care for saving lives.</p>
+            <p>&copy; 2025 सहायPath. All rights reserved. Built with care for saving lives.</p>
           </div>
         </div>
       </footer>

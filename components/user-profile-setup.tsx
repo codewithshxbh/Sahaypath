@@ -13,11 +13,11 @@ import { api, handleApiError, showSuccessMessage } from "@/lib/api"
 
 const bloodTypes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
-interface DonorProfileSetupProps {
+interface UserProfileSetupProps {
   onComplete: () => void
 }
 
-export default function DonorProfileSetup({ onComplete }: DonorProfileSetupProps) {
+export default function UserProfileSetup({ onComplete }: UserProfileSetupProps) {
   const { user, refreshProfile } = useAuth()
   const [isLoading, setIsLoading] = useState(false)
   const [formData, setFormData] = useState({
@@ -25,7 +25,10 @@ export default function DonorProfileSetup({ onComplete }: DonorProfileSetupProps
     dateOfBirth: "",
     gender: "",
     weight: "",
-    location: "",
+    city: "",
+    district: "",
+    state: "",
+    pincode: "",
     medicalConditions: "",
     emergencyContact: "",
     preferredHospitals: "",
@@ -35,8 +38,8 @@ export default function DonorProfileSetup({ onComplete }: DonorProfileSetupProps
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     
-    if (!formData.bloodType || !formData.dateOfBirth || !formData.gender || !formData.location) {
-      handleApiError(new Error("Please fill in all required fields"))
+    if (!formData.bloodType || !formData.dateOfBirth || !formData.gender || !formData.city || !formData.district || !formData.state || !formData.pincode) {
+      handleApiError(new Error("Please fill in all required fields (including city, district, state, and pincode)"))
       return
     }
 
@@ -55,7 +58,10 @@ export default function DonorProfileSetup({ onComplete }: DonorProfileSetupProps
         blood_type: formData.bloodType,
         date_of_birth: formData.dateOfBirth,
         weight: formData.weight ? parseInt(formData.weight) : undefined,
-        city: formData.location, // Map location to city field
+        city: formData.city,
+        district: formData.district,
+        state: formData.state,
+        pincode: formData.pincode,
         medical_conditions: formData.medicalConditions || undefined,
         availability_status: formData.availabilityStatus,
         total_donations: 0
@@ -83,9 +89,9 @@ export default function DonorProfileSetup({ onComplete }: DonorProfileSetupProps
           <div className="flex justify-center mb-4">
             <Heart className="h-12 w-12 text-green-400" />
           </div>
-          <CardTitle className="text-2xl text-white">Complete Your Donor Profile</CardTitle>
+          <CardTitle className="text-2xl text-white">Complete Your Profile</CardTitle>
           <CardDescription className="text-gray-400">
-            Help us match you with the right donation opportunities by completing your profile
+            Complete your profile to access donation and request services on SahayPath
           </CardDescription>
         </CardHeader>
         <CardContent className="
@@ -158,32 +164,79 @@ export default function DonorProfileSetup({ onComplete }: DonorProfileSetupProps
               </div>
             </div>
 
+            <div className="space-y-2">
+              <Label htmlFor="weight" className="flex items-center gap-2 text-gray-200">
+                <Weight className="h-4 w-4 text-green-400" />
+                Weight (kg)
+              </Label>
+              <Input
+                id="weight"
+                type="number"
+                value={formData.weight}
+                onChange={(e) => setFormData({ ...formData, weight: e.target.value })}
+                placeholder="e.g., 70"
+              />
+            </div>
+
             <div className="grid md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="weight" className="flex items-center gap-2 text-gray-200">
-                  <Weight className="h-4 w-4 text-green-400" />
-                  Weight (kg)
+                <Label htmlFor="city" className="flex items-center gap-2 text-gray-200">
+                  <MapPin className="h-4 w-4 text-purple-400" />
+                  City *
                 </Label>
                 <Input
-                  id="weight"
-                  type="number"
-                  value={formData.weight}
-                  onChange={(e) => setFormData({ ...formData, weight: e.target.value })}
-                  placeholder="e.g., 70"
+                  id="city"
+                  type="text"
+                  value={formData.city}
+                  onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                  placeholder="e.g., Mumbai"
+                  required
                 />
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="location" className="flex items-center gap-2 text-gray-200">
+                <Label htmlFor="district" className="flex items-center gap-2 text-gray-200">
                   <MapPin className="h-4 w-4 text-purple-400" />
-                  Location *
+                  District *
                 </Label>
                 <Input
-                  id="location"
+                  id="district"
                   type="text"
-                  value={formData.location}
-                  onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                  placeholder="e.g., Mumbai, Maharashtra"
+                  value={formData.district}
+                  onChange={(e) => setFormData({ ...formData, district: e.target.value })}
+                  placeholder="e.g., Mumbai"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="state" className="flex items-center gap-2 text-gray-200">
+                  <MapPin className="h-4 w-4 text-purple-400" />
+                  State *
+                </Label>
+                <Input
+                  id="state"
+                  type="text"
+                  value={formData.state}
+                  onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                  placeholder="e.g., Maharashtra"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="pincode" className="flex items-center gap-2 text-gray-200">
+                  <MapPin className="h-4 w-4 text-purple-400" />
+                  Pincode *
+                </Label>
+                <Input
+                  id="pincode"
+                  type="text"
+                  value={formData.pincode}
+                  onChange={(e) => setFormData({ ...formData, pincode: e.target.value })}
+                  placeholder="e.g., 400001"
                   required
                 />
               </div>

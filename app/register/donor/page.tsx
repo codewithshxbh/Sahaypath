@@ -59,6 +59,7 @@ export default function DonorRegistrationPage() {
     // Address Information
     address: "",
     city: "",
+    district: "",
     state: "",
     pincode: "",
 
@@ -260,7 +261,7 @@ export default function DonorRegistrationPage() {
                 />
               </div>
 
-              <div className="grid md:grid-cols-3 gap-4">
+              <div className="grid md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="city" className="text-gray-200">City *</Label>
                   <Input
@@ -270,6 +271,18 @@ export default function DonorRegistrationPage() {
                     placeholder="Enter your city"
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="district" className="text-gray-200">District *</Label>
+                  <Input
+                    id="district"
+                    value={formData.district}
+                    onChange={(e) => handleInputChange("district", e.target.value)}
+                    placeholder="Enter your district"
+                  />
+                </div>
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="state" className="text-gray-200">State *</Label>
                   <Select value={formData.state} onValueChange={(value) => handleInputChange("state", value)}>
@@ -567,7 +580,7 @@ export default function DonorRegistrationPage() {
                 <Link href="/">
                   <Button variant="outline">Back to Home</Button>
                 </Link>
-                <Link href="/dashboard/donor">
+                <Link href="/dashboard">
                   <Button className="bg-accent hover:bg-accent/90">Go to Dashboard</Button>
                 </Link>
               </div>

@@ -32,76 +32,126 @@ import {
   MapPin,
   BarChart3,
   Loader2,
+  CheckCircle,
+  XCircle,
+  UserCheck,
+  Heart,
+  Timer,
+  Eye,
+  Search
 } from "lucide-react"
 import Link from "next/link"
+import { Navbar } from "@/components/navbar"
 import { useAuth, withAuth } from "@/lib/auth-context"
 import { api, DonationRequest, BloodInventory, HospitalProfile, handleApiError, showSuccessMessage } from "@/lib/api"
 
 const bloodTypes = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
+interface PendingRequest extends DonationRequest {
+  days_remaining: number
+  donor_name?: string
+  donor_phone?: string
+  donor_location?: string
+  auto_reject_date?: string
+}
+
+interface AcceptedRequest extends PendingRequest {
+  accepted_date: string
+}
+
+interface NeedyRequest {
+  id: string
+  name: string
+  blood_type: string
+  units_needed: number
+  location: string
+  phone: string
+  medical_reason: string
+  urgency: 'critical' | 'urgent' | 'routine'
+  created_at: string
+  status: 'listed' | 'matched' | 'completed'
+}
+
 function HospitalDashboard() {
   const { user, profile } = useAuth()
   const hospitalProfile = profile as HospitalProfile
   
-  const [activeTab, setActiveTab] = useState("overview")
-  const [isNewRequestOpen, setIsNewRequestOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState("pending-requests")
   const [isLoading, setIsLoading] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   
   // Data states
-  const [inventory, setInventory] = useState<BloodInventory[]>([])
-  const [requests, setRequests] = useState<DonationRequest[]>([])
-  const [availableDonors, setAvailableDonors] = useState<any[]>([])
+  const [pendingRequests, setPendingRequests] = useState<PendingRequest[]>([])
+  const [acceptedRequests, setAcceptedRequests] = useState<AcceptedRequest[]>([])
+  const [needyRequests, setNeedyRequests] = useState<NeedyRequest[]>([])
+  const [completedRequests, setCompletedRequests] = useState<any[]>([])
+  
+  // ML Matching states
+  const [matchingDonors, setMatchingDonors] = useState<Record<string, any[]>>({})
+  const [selectedDonor, setSelectedDonor] = useState<Record<string, string>>({})
+  
+  // Scheduling dialog states
+  const [showSchedulingDialog, setShowSchedulingDialog] = useState(false)
+  const [schedulingData, setSchedulingData] = useState<{requestId: string, donorId: string, donorName: string} | null>(null)
+  const [appointmentDate, setAppointmentDate] = useState('')
+  const [appointmentTime, setAppointmentTime] = useState('')
+  const [schedulingNotes, setSchedulingNotes] = useState('')
   
   // Stats
   const [stats, setStats] = useState({
-    activeRequests: 0,
-    availableDonors: 0,
-    lowStockItems: 0,
-    monthlyDonations: 0
-  })
-  const [newRequest, setNewRequest] = useState({
-    patientName: "",
-    patientId: "",
-    bloodType: "",
-    units: "",
-    urgency: "",
-    department: "",
-    doctor: "",
-    requiredBy: "",
-    medicalReason: "",
+    pendingRequests: 0,
+    acceptedRequests: 0,
+    needyRequests: 0,
+    completedRequests: 0
   })
 
   useEffect(() => {
     loadDashboardData()
+    
+    // Auto refresh every 60 seconds to avoid rate limiting
+    const interval = setInterval(() => {
+      loadDashboardData()
+    }, 60000)
+    
+    return () => clearInterval(interval)
   }, [])
 
   const loadDashboardData = async () => {
     try {
       setIsLoading(true)
       
-      // Load hospital data in parallel
-      const [inventoryData, requestsData, donorsData] = await Promise.all([
-        api.getHospitalInventory().catch(() => []),
-        api.getDonationRequests().catch(() => []),
-        api.getAvailableDonors().catch(() => [])
+      // Load hospital-specific data
+      const [pendingData, acceptedData, needyData, completedData] = await Promise.all([
+        api.getHospitalPendingRequests().catch(() => []),
+        api.getHospitalAcceptedRequests().catch(() => []),
+        api.getHospitalNeedyRequests().catch(() => []),
+        api.getHospitalCompletedRequests().catch(() => [])
       ])
       
-      setInventory(inventoryData)
-      setRequests(requestsData)
-      setAvailableDonors(donorsData)
+      // Ensure all data is arrays
+      const safePendingData = Array.isArray(pendingData) ? pendingData : []
+      const safeAcceptedData = Array.isArray(acceptedData) ? acceptedData : []
+      const safeNeedyData = Array.isArray(needyData) ? needyData : []
+      const safeCompletedData = Array.isArray(completedData) ? completedData : []
       
-      // Calculate stats
-      const activeRequestsCount = requestsData.filter((r: DonationRequest) => r.status === 'pending').length
-      const lowStockCount = inventoryData.filter((item: BloodInventory) => 
-        item.units_available < 10 // Assume minimum of 10 units
-      ).length
+      setPendingRequests(safePendingData)
+      setAcceptedRequests(safeAcceptedData)
+      setNeedyRequests(safeNeedyData)
+      setCompletedRequests(safeCompletedData)
       
+      // Auto-find matching donors only for new pending requests
+      safePendingData.forEach(request => {
+        if (!matchingDonors[request.id]) {
+          findMatchingDonors(request)
+        }
+      })
+      
+      // Update stats
       setStats({
-        activeRequests: activeRequestsCount,
-        availableDonors: donorsData.length,
-        lowStockItems: lowStockCount,
-        monthlyDonations: 89 // This would come from analytics
+        pendingRequests: safePendingData.length,
+        acceptedRequests: safeAcceptedData.length,
+        needyRequests: safeNeedyData.length,
+        completedRequests: safeCompletedData.length
       })
       
     } catch (error) {
@@ -111,646 +161,751 @@ function HospitalDashboard() {
     }
   }
 
-  const handleNewRequestSubmit = async () => {
-    if (!newRequest.patientName || !newRequest.bloodType || !newRequest.units || 
-        !newRequest.urgency || !newRequest.department || !newRequest.doctor || 
-        !newRequest.requiredBy || !newRequest.medicalReason) {
-      handleApiError(new Error("Please fill in all required fields"))
+  const findMatchingDonors = async (request: PendingRequest) => {
+    try {
+      const bloodType = request.blood_type_needed || request.blood_type
+      
+      console.log('🔍 Finding donors for blood type:', bloodType)
+      const donors = await api.getAvailableDonors(bloodType)
+      console.log('✅ Found donors:', donors.length, donors)
+      
+      if (donors.length === 0) {
+        console.log('❌ No donors available')
+        setMatchingDonors(prev => ({ ...prev, [request.id]: [] }))
+        return
+      }
+      
+      // Call ML matching API using the api client
+      const mlRequest = {
+        blood_type: bloodType,
+        urgency_level: request.urgency_level,
+        units_needed: request.units_needed,
+        latitude: hospitalProfile.latitude ? parseFloat(hospitalProfile.latitude.toString()) : undefined,
+        longitude: hospitalProfile.longitude ? parseFloat(hospitalProfile.longitude.toString()) : undefined,
+        city: hospitalProfile.city
+      }
+      
+      console.log('🤖 Calling ML API with:', mlRequest)
+      const data = await api.findMatchingDonors(mlRequest, donors)
+      console.log('✅ ML API response:', data)
+      setMatchingDonors(prev => ({ ...prev, [request.id]: data.matches || [] }))
+    } catch (error) {
+      console.error('❌ Error finding donors:', error)
+      setMatchingDonors(prev => ({ ...prev, [request.id]: [] }))
+    }
+  }
+
+  const handleAcceptRequest = async (requestId: string) => {
+    try {
+      setIsSubmitting(true)
+      await api.acceptDonationRequest(requestId)
+      showSuccessMessage("Request accepted and listed publicly!")
+      loadDashboardData()
+    } catch (error) {
+      handleApiError(error as Error, "Failed to accept request")
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+  
+  const handleAssignDonorAndAccept = async (requestId: string, donorId: string) => {
+    try {
+      setIsSubmitting(true)
+      // First assign the donor
+      await api.assignDonorToRequest(requestId, donorId)
+      
+      // Find donor name
+      const donors = matchingDonors[requestId] || []
+      const donor = donors.find(d => d.id === donorId)
+      const donorName = donor ? `${donor.first_name} ${donor.last_name}` : 'Selected Donor'
+      
+      // Show scheduling dialog
+      setSchedulingData({ requestId, donorId, donorName })
+      setShowSchedulingDialog(true)
+      setIsSubmitting(false)
+    } catch (error) {
+      handleApiError(error as Error, "Failed to assign donor")
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleScheduleAppointment = async () => {
+    if (!schedulingData || !appointmentDate || !appointmentTime) {
+      handleApiError(new Error('Please fill in all required fields'), 'Validation Error')
       return
     }
 
-    setIsSubmitting(true)
     try {
-      const requestData = {
-        patient_name: newRequest.patientName,
-        patient_id: newRequest.patientId,
-        blood_type: newRequest.bloodType,
-        units_needed: parseInt(newRequest.units),
-        urgency_level: newRequest.urgency as 'critical' | 'urgent' | 'routine',
-        medical_reason: newRequest.medicalReason,
-        required_by: newRequest.requiredBy,
-        department: newRequest.department,
-        doctor_name: newRequest.doctor,
-        status: 'pending' as const
-      }
-
-      await api.createDonationRequest(requestData)
-      showSuccessMessage("Blood request created successfully!")
-      setIsNewRequestOpen(false)
+      setIsSubmitting(true)
+      await api.scheduleAppointment(
+        schedulingData.requestId,
+        schedulingData.donorId,
+        appointmentDate,
+        appointmentTime,
+        schedulingNotes
+      )
+      showSuccessMessage("Appointment scheduled! Donor and requester have been notified.")
       
-      // Reset form
-      setNewRequest({
-        patientName: "",
-        patientId: "",
-        bloodType: "",
-        units: "",
-        urgency: "",
-        department: "",
-        doctor: "",
-        requiredBy: "",
-        medicalReason: "",
-      })
+      // Reset and close dialog
+      setShowSchedulingDialog(false)
+      setSchedulingData(null)
+      setAppointmentDate('')
+      setAppointmentTime('')
+      setSchedulingNotes('')
       
-      // Reload data
       loadDashboardData()
     } catch (error) {
-      handleApiError(error as Error, "Failed to create blood request")
+      handleApiError(error as Error, "Failed to schedule appointment")
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  const getInventoryStatus = (current: number, minimum = 10) => {
-    if (current < minimum * 0.5) return "critical"
-    if (current < minimum) return "low"
-    return "good"
-  }
-
-  const getStatusColor = (status: string) => {
-    switch (status.toLowerCase()) {
-      case "critical":
-        return "destructive"
-      case "low":
-        return "orange"
-      case "good":
-        return "secondary"
-      case "pending":
-        return "primary"
-      case "matched":
-        return "accent"
-      case "completed":
-        return "secondary"
-      default:
-        return "secondary"
+  const handleRejectRequest = async (requestId: string) => {
+    try {
+      setIsSubmitting(true)
+      await api.rejectDonationRequest(requestId)
+      showSuccessMessage("Request rejected")
+      loadDashboardData()
+    } catch (error) {
+      handleApiError(error as Error, "Failed to reject request")
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
-  const formatInventoryData = (inventoryData: BloodInventory[]) => {
-    const inventoryMap = inventoryData.reduce((acc, item) => {
-      acc[item.blood_type] = item.units_available
-      return acc
-    }, {} as Record<string, number>)
+  const handleAssignHospital = async (needyRequestId: string, donorId: string) => {
+    try {
+      setIsSubmitting(true)
+      await api.assignHospitalForDonation(needyRequestId, donorId)
+      showSuccessMessage("Hospital assigned successfully!")
+      loadDashboardData()
+    } catch (error) {
+      handleApiError(error as Error, "Failed to assign hospital")
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
 
-    return bloodTypes.map(type => ({
-      bloodType: type,
-      current: inventoryMap[type] || 0,
-      minimum: 10, // Default minimum
-      status: getInventoryStatus(inventoryMap[type] || 0)
-    }))
+  const getUrgencyColor = (urgency: string) => {
+    switch (urgency) {
+      case 'critical': return 'destructive'
+      case 'urgent': return 'orange'
+      case 'routine': return 'default'
+      default: return 'secondary'
+    }
+  }
+
+  const getDaysRemainingColor = (days: number) => {
+    if (days <= 1) return 'destructive'
+    if (days <= 2) return 'orange'
+    return 'default'
+  }
+
+  const formatTimeRemaining = (days: number) => {
+    if (days < 0) return 'Expired'
+    if (days < 1) return `${Math.floor(days * 24)} hours`
+    return `${days} days`
   }
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-background">
-        <div className="container mx-auto px-4 py-8">
-          <div className="flex items-center justify-center h-64">
-            <Loader2 className="h-8 w-8 animate-spin" />
-            <span className="ml-2">Loading hospital dashboard...</span>
-          </div>
-        </div>
+      <div className="flex items-center justify-center min-h-screen">
+        <Loader2 className="h-8 w-8 animate-spin" />
+        <span className="ml-2">Loading dashboard...</span>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="border-b bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/60 sticky top-0 z-50">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <Link href="/" className="flex items-center space-x-2">
-              <Hospital className="h-8 w-8 text-primary" />
-              <div>
-                <span className="text-2xl font-bold text-foreground">सहायPath</span>
-                <p className="text-sm text-muted-foreground">AIIMS Hospital Portal</p>
-              </div>
-            </Link>
-            <div className="flex items-center space-x-4">
-              <Button variant="outline" size="sm">
-                <Activity className="h-4 w-4 mr-2" />
-                Emergency Alert
-              </Button>
-              <Button variant="outline" size="sm">
-                Settings
-              </Button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="container mx-auto px-4 py-8">
-        {/* Welcome Section */}
+    <div className="min-h-screen bg-gray-50">
+      <Navbar />
+      <div className="container mx-auto p-6">
+        {/* Header */}
         <div className="mb-8">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div>
-              <h1 className="text-3xl font-bold text-balance">Hospital Dashboard</h1>
-              <p className="text-muted-foreground">
-                Manage blood inventory, donation requests, and coordinate with donors.
-              </p>
-            </div>
-            <Dialog open={isNewRequestOpen} onOpenChange={setIsNewRequestOpen}>
-              <DialogTrigger asChild>
-                <Button className="bg-accent hover:bg-accent/90">
-                  <Plus className="mr-2 h-4 w-4" />
-                  New Request
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                  <DialogTitle>Create Blood Request</DialogTitle>
-                  <DialogDescription>Submit a new blood donation request for a patient.</DialogDescription>
-                </DialogHeader>
-                <div className="space-y-6 py-4">
-                  <div className="grid md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="patientName">Patient Name *</Label>
-                      <Input
-                        id="patientName"
-                        value={newRequest.patientName}
-                        onChange={(e) => setNewRequest((prev) => ({ ...prev, patientName: e.target.value }))}
-                        placeholder="Enter patient name"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="patientId">Patient ID *</Label>
-                      <Input
-                        id="patientId"
-                        value={newRequest.patientId}
-                        onChange={(e) => setNewRequest((prev) => ({ ...prev, patientId: e.target.value }))}
-                        placeholder="Enter patient ID"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid md:grid-cols-3 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="bloodType">Blood Type *</Label>
-                      <Select
-                        value={newRequest.bloodType}
-                        onValueChange={(value) => setNewRequest((prev) => ({ ...prev, bloodType: value }))}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select blood type" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {bloodTypes.map((type) => (
-                            <SelectItem key={type} value={type}>
-                              {type}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="units">Units Required *</Label>
-                      <Input
-                        id="units"
-                        type="number"
-                        value={newRequest.units}
-                        onChange={(e) => setNewRequest((prev) => ({ ...prev, units: e.target.value }))}
-                        placeholder="Number of units"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="urgency">Urgency *</Label>
-                      <Select
-                        value={newRequest.urgency}
-                        onValueChange={(value) => setNewRequest((prev) => ({ ...prev, urgency: value }))}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select urgency" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="critical">Critical (2 hours)</SelectItem>
-                          <SelectItem value="urgent">Urgent (24 hours)</SelectItem>
-                          <SelectItem value="routine">Routine (1 week)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  <div className="grid md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="department">Department *</Label>
-                      <Select
-                        value={newRequest.department}
-                        onValueChange={(value) => setNewRequest((prev) => ({ ...prev, department: value }))}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select department" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="emergency">Emergency</SelectItem>
-                          <SelectItem value="surgery">Surgery</SelectItem>
-                          <SelectItem value="oncology">Oncology</SelectItem>
-                          <SelectItem value="cardiology">Cardiology</SelectItem>
-                          <SelectItem value="orthopedics">Orthopedics</SelectItem>
-                          <SelectItem value="icu">ICU</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="doctor">Requesting Doctor *</Label>
-                      <Input
-                        id="doctor"
-                        value={newRequest.doctor}
-                        onChange={(e) => setNewRequest((prev) => ({ ...prev, doctor: e.target.value }))}
-                        placeholder="Dr. Name"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="requiredBy">Required By *</Label>
-                    <Input
-                      id="requiredBy"
-                      type="datetime-local"
-                      value={newRequest.requiredBy}
-                      onChange={(e) => setNewRequest((prev) => ({ ...prev, requiredBy: e.target.value }))}
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="medicalReason">Medical Reason *</Label>
-                    <Textarea
-                      id="medicalReason"
-                      value={newRequest.medicalReason}
-                      onChange={(e) => setNewRequest((prev) => ({ ...prev, medicalReason: e.target.value }))}
-                      placeholder="Describe the medical condition and reason for blood requirement"
-                      rows={4}
-                    />
-                  </div>
-
-                  <div className="flex justify-end space-x-2">
-                    <Button variant="outline" onClick={() => setIsNewRequestOpen(false)}>
-                      Cancel
-                    </Button>
-                    <Button 
-                      onClick={handleNewRequestSubmit} 
-                      className="bg-accent hover:bg-accent/90"
-                      disabled={isSubmitting}
-                    >
-                      {isSubmitting ? (
-                        <>
-                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                          Creating...
-                        </>
-                      ) : (
-                        "Submit Request"
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              </DialogContent>
-            </Dialog>
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
+              <Hospital className="h-8 w-8 text-blue-600" />
+              {hospitalProfile?.hospital_name || "Hospital Dashboard"}
+            </h1>
+            <p className="text-gray-600 mt-2">
+              Manage donation requests and coordinate with donors
+            </p>
           </div>
         </div>
 
-        {/* Quick Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          <Card>
-            <CardContent className="p-4">
+        {/* Stats Overview */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+          <Card className="border-0 shadow-sm bg-white">
+            <CardContent className="p-6 bg-white">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm text-muted-foreground">Active Requests</p>
-                  <p className="text-2xl font-bold text-primary">{stats.activeRequests}</p>
+                  <p className="text-sm font-medium text-gray-600">Pending Requests</p>
+                  <p className="text-3xl font-bold text-orange-600">{stats.pendingRequests}</p>
                 </div>
-                <Clock className="h-8 w-8 text-primary" />
+                <Clock className="h-8 w-8 text-orange-600" />
               </div>
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="p-4">
+
+          <Card className="border-0 shadow-sm bg-white">
+            <CardContent className="p-6 bg-white">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm text-muted-foreground">Available Donors</p>
-                  <p className="text-2xl font-bold text-accent">{stats.availableDonors}</p>
+                  <p className="text-sm font-medium text-gray-600">Accepted Requests</p>
+                  <p className="text-3xl font-bold text-green-600">{stats.acceptedRequests}</p>
                 </div>
-                <Users className="h-8 w-8 text-accent" />
+                <CheckCircle className="h-8 w-8 text-green-600" />
               </div>
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="p-4">
+
+          <Card className="border-0 shadow-sm bg-white">
+            <CardContent className="p-6 bg-white">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm text-muted-foreground">Low Stock Items</p>
-                  <p className="text-2xl font-bold text-destructive">{stats.lowStockItems}</p>
+                  <p className="text-sm font-medium text-gray-600">Needy Requests</p>
+                  <p className="text-3xl font-bold text-red-600">{stats.needyRequests}</p>
                 </div>
-                <AlertTriangle className="h-8 w-8 text-destructive" />
+                <Users className="h-8 w-8 text-red-600" />
               </div>
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="p-4">
+
+          <Card className="border-0 shadow-sm bg-white">
+            <CardContent className="p-6 bg-white">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm text-muted-foreground">This Month</p>
-                  <p className="text-2xl font-bold text-chart-2">{stats.monthlyDonations}</p>
+                  <p className="text-sm font-medium text-gray-600">Completed</p>
+                  <p className="text-3xl font-bold text-blue-600">{stats.completedRequests}</p>
                 </div>
-                <TrendingUp className="h-8 w-8 text-chart-2" />
+                <Activity className="h-8 w-8 text-blue-600" />
               </div>
             </CardContent>
           </Card>
         </div>
 
         {/* Main Content Tabs */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid w-full grid-cols-4">
-            <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="inventory">Inventory</TabsTrigger>
-            <TabsTrigger value="requests">Requests</TabsTrigger>
-            <TabsTrigger value="donors">Donors</TabsTrigger>
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
+          <TabsList className="mb-6">
+            <TabsTrigger value="pending-requests" className="flex items-center gap-2">
+              <Clock className="h-4 w-4" />
+              Pending Requests ({stats.pendingRequests})
+            </TabsTrigger>
+            <TabsTrigger value="accepted-requests" className="flex items-center gap-2">
+              <CheckCircle className="h-4 w-4" />
+              For Donors ({stats.acceptedRequests})
+            </TabsTrigger>
+            <TabsTrigger value="needy-requests" className="flex items-center gap-2">
+              <Users className="h-4 w-4" />
+              Needy Requests ({stats.needyRequests})
+            </TabsTrigger>
+            <TabsTrigger value="history" className="flex items-center gap-2">
+              <Activity className="h-4 w-4" />
+              History ({stats.completedRequests})
+            </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="overview" className="space-y-6">
-            <div className="grid md:grid-cols-2 gap-6">
-              {/* Recent Requests */}
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Clock className="h-5 w-5 text-primary" />
-                    Recent Requests
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    {requests.slice(0, 3).map((request) => (
-                      <div key={request.id} className="flex items-center justify-between p-3 border rounded-lg">
-                        <div>
-                          <p className="font-medium">{request.patient_name}</p>
-                          <p className="text-sm text-muted-foreground">
-                            {request.blood_type} • {request.units_needed} units • {request.department}
-                          </p>
-                        </div>
-                        <Badge variant={getStatusColor(request.status) as any}>
-                          {request.status.charAt(0).toUpperCase() + request.status.slice(1)}
-                        </Badge>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Critical Inventory */}
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <AlertTriangle className="h-5 w-5 text-destructive" />
-                    Critical Inventory
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    {formatInventoryData(inventory)
-                      .filter((item) => item.status === "critical" || item.status === "low")
-                      .map((item) => (
-                        <div key={item.bloodType} className="flex items-center justify-between p-3 border rounded-lg">
-                          <div>
-                            <p className="font-medium">{item.bloodType}</p>
-                            <p className="text-sm text-muted-foreground">
-                              {item.current} units (Min: {item.minimum})
-                            </p>
-                          </div>
-                          <Badge variant={getStatusColor(item.status) as any}>
-                            {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
-                          </Badge>
-                        </div>
-                      ))}
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Quick Actions */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Quick Actions</CardTitle>
+          {/* Pending Requests Tab */}
+          <TabsContent value="pending-requests">
+            <Card className="border-0 shadow-sm bg-white">
+              <CardHeader className="bg-white">
+                <CardTitle className="flex items-center gap-2 text-gray-900">
+                  <Timer className="h-5 w-5" />
+                  Pending Donation Requests
+                </CardTitle>
+                <CardDescription className="text-gray-600">
+                  Review and accept/reject donation requests within 5 days. Auto-rejection after deadline.
+                </CardDescription>
               </CardHeader>
-              <CardContent>
-                <div className="grid md:grid-cols-4 gap-4">
-                  <Button variant="outline" className="h-20 flex-col bg-transparent">
-                    <AlertTriangle className="h-6 w-6 mb-2 text-destructive" />
-                    Emergency Alert
-                  </Button>
-                  <Button variant="outline" className="h-20 flex-col bg-transparent">
-                    <BarChart3 className="h-6 w-6 mb-2 text-primary" />
-                    Generate Report
-                  </Button>
-                  <Button variant="outline" className="h-20 flex-col bg-transparent">
-                    <Users className="h-6 w-6 mb-2 text-accent" />
-                    Contact Donors
-                  </Button>
-                  <Button variant="outline" className="h-20 flex-col bg-transparent">
-                    <Calendar className="h-6 w-6 mb-2 text-chart-2" />
-                    Schedule Drive
-                  </Button>
-                </div>
+              <CardContent className="bg-white">
+                {pendingRequests.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    <Clock className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                    <p>No pending requests at the moment</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {pendingRequests.map((request) => {
+                      const requestMatches = matchingDonors[request.id] || null
+                      const hasMatches = requestMatches && requestMatches.length > 0
+                      
+                      return (
+                        <Card key={request.id} className="border-0 shadow-sm hover:shadow-md transition-shadow bg-white border-l-4 border-l-orange-500">
+                          <CardContent className="p-4">
+                            <div className="space-y-4">
+                              {/* Request Header */}
+                              <div className="flex justify-between items-start">
+                                <div className="space-y-3 flex-1">
+                                  <div className="flex items-center gap-3 flex-wrap">
+                                    <h3 className="font-semibold text-xl text-gray-900">{request.patient_name}</h3>
+                                    <Badge variant={getUrgencyColor(request.urgency_level)} className="font-medium">
+                                      {request.urgency_level?.toUpperCase() || 'N/A'}
+                                    </Badge>
+                                    {request.required_by && (
+                                      <Badge variant={getDaysRemainingColor(
+                                        Math.ceil((new Date(request.required_by).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                                      )} className="font-medium">
+                                        {formatTimeRemaining(
+                                          Math.ceil((new Date(request.required_by).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+                                        )} remaining
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  
+                                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                                    <div>
+                                      <p className="text-gray-500 text-xs font-medium uppercase mb-1">Blood Type</p>
+                                      <p className="font-bold text-lg text-red-600">{request.blood_type_needed || request.blood_type || 'N/A'}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-gray-500 text-xs font-medium uppercase mb-1">Units Needed</p>
+                                      <p className="font-semibold text-gray-900 text-lg">{request.units_needed || 0}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-gray-500 text-xs font-medium uppercase mb-1">Patient Age</p>
+                                      <p className="font-semibold text-gray-900">{request.patient_age || 'N/A'} years</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-gray-500 text-xs font-medium uppercase mb-1">Contact</p>
+                                      <p className="font-semibold text-gray-900">{request.contact_person || 'N/A'}</p>
+                                      {request.contact_phone && (
+                                        <p className="text-xs text-gray-600">{request.contact_phone}</p>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {request.case_description && (
+                                    <div className="bg-red-50 p-3 rounded-lg border border-red-100">
+                                      <p className="text-gray-700 text-xs font-medium uppercase mb-1">Medical Reason</p>
+                                      <p className="text-sm text-gray-900 font-medium">{request.case_description}</p>
+                                    </div>
+                                  )}
+
+                                  {(request.first_name || request.last_name) && (
+                                    <div className="bg-blue-50 p-3 rounded-lg border border-blue-100">
+                                      <p className="text-gray-700 text-xs font-medium uppercase mb-1">Requester</p>
+                                      <p className="text-sm text-gray-900 font-semibold">{request.first_name} {request.last_name}</p>
+                                      {request.requester_email && (
+                                        <p className="text-xs text-gray-600">{request.requester_email}</p>
+                                      )}
+                                      {request.requester_phone && (
+                                        <p className="text-xs text-gray-600">{request.requester_phone}</p>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* ML Matching Donors Section */}
+                              {requestMatches === null ? (
+                                <div className="bg-blue-50 border border-blue-200 p-4 rounded-lg">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+                                    <p className="text-blue-800 font-medium">Finding matching donors with AI...</p>
+                                  </div>
+                                </div>
+                              ) : hasMatches ? (
+                                <div className="bg-green-50 border border-green-200 p-4 rounded-lg space-y-3">
+                                  <div className="flex items-center gap-2">
+                                    <Heart className="h-5 w-5 text-green-600" />
+                                    <p className="font-semibold text-green-800">
+                                      {requestMatches.length} Matching Donors Found (AI Ranked)
+                                    </p>
+                                  </div>
+                                  
+                                  {/* Top 3 Matching Donors */}
+                                  <div className="space-y-2">
+                                    {requestMatches.slice(0, 3).map((match, index) => (
+                                      <div 
+                                        key={match.donor.id} 
+                                        className={`bg-white p-3 rounded border ${
+                                          selectedDonor[request.id] === match.donor.id 
+                                            ? 'border-blue-500 ring-2 ring-blue-200' 
+                                            : 'border-gray-200'
+                                        } cursor-pointer hover:border-blue-300 transition-all`}
+                                        onClick={() => setSelectedDonor(prev => ({ ...prev, [request.id]: match.donor.id }))}
+                                      >
+                                        <div className="flex items-center justify-between">
+                                          <div className="flex-1">
+                                            <div className="flex items-center gap-3">
+                                              <Badge variant={index === 0 ? "default" : "secondary"} className="font-bold">
+                                                #{index + 1}
+                                              </Badge>
+                                              <span className="font-semibold text-gray-900">
+                                                {match.donor.first_name} {match.donor.last_name}
+                                              </span>
+                                              <Badge variant="outline" className="bg-yellow-50 border-yellow-300 text-gray-900 font-semibold">
+                                                {match.matchScore}% Match
+                                              </Badge>
+                                              <span className="text-sm text-gray-700 font-medium">
+                                                {match.distance} km away
+                                              </span>
+                                            </div>
+                                            <div className="text-xs text-gray-600 font-medium mt-1 flex gap-4">
+                                              <span>Phone: {match.donor.phone}</span>
+                                              <span>Blood: {match.donor.blood_type}</span>
+                                              <span>Donations: {match.donor.total_donations}</span>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg">
+                                  <div className="flex items-center gap-2 text-amber-800">
+                                    <AlertTriangle className="h-5 w-5" />
+                                    <p className="font-medium">No matching donors available</p>
+                                  </div>
+                                  <p className="text-sm text-amber-700 mt-1">
+                                    You can still accept this request to list it publicly for donors to see.
+                                  </p>
+                                </div>
+                              )}
+
+                              {/* Action Buttons */}
+                              <div className="flex gap-2 pt-2">
+                                {hasMatches && selectedDonor[request.id] ? (
+                                  <Button 
+                                    onClick={() => handleAssignDonorAndAccept(request.id.toString(), selectedDonor[request.id])}
+                                    disabled={isSubmitting}
+                                    className="bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                                  >
+                                    <UserCheck className="h-4 w-4 mr-1" />
+                                    Assign Selected Donor & Accept
+                                  </Button>
+                                ) : null}
+                                
+                                <Button 
+                                  onClick={() => handleAcceptRequest(request.id.toString())}
+                                  disabled={isSubmitting}
+                                  variant={hasMatches && selectedDonor[request.id] ? "outline" : "default"}
+                                  className={hasMatches && selectedDonor[request.id] ? "border-gray-400 text-gray-800 hover:bg-gray-100 font-semibold" : "bg-green-600 hover:bg-green-700 text-white font-semibold"}
+                                >
+                                  <CheckCircle className="h-4 w-4 mr-1" />
+                                  {hasMatches ? "Just Accept (List Publicly)" : "Accept & List Publicly"}
+                                </Button>
+                                
+                                <Button 
+                                  variant="destructive"
+                                  onClick={() => handleRejectRequest(request.id.toString())}
+                                  disabled={isSubmitting}
+                                  className="bg-red-600 hover:bg-red-700 text-white font-semibold"
+                                >
+                                  <XCircle className="h-4 w-4 mr-1" />
+                                  Reject
+                                </Button>
+                              </div>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      )
+                    })}
+                  </div>
+                )}
               </CardContent>
             </Card>
           </TabsContent>
 
-          <TabsContent value="inventory" className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-2xl font-semibold">Blood Inventory</h2>
-              <Button variant="outline">
-                <TrendingUp className="h-4 w-4 mr-2" />
-                View Analytics
-              </Button>
-            </div>
-
-            <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {formatInventoryData(inventory).map((item) => (
-                <Card key={item.bloodType} className="relative">
-                  <CardContent className="p-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-lg font-semibold">{item.bloodType}</h3>
-                      <Badge variant={getStatusColor(item.status) as any}>
-                        {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
-                      </Badge>
-                    </div>
-                    <div className="space-y-2">
-                      <div className="flex justify-between text-sm">
-                        <span>Current Stock:</span>
-                        <span className="font-medium">{item.current} units</span>
-                      </div>
-                      <div className="flex justify-between text-sm">
-                        <span>Minimum Required:</span>
-                        <span className="font-medium">{item.minimum} units</span>
-                      </div>
-                      <div className="w-full bg-muted rounded-full h-2">
-                        <div
-                          className={`h-2 rounded-full ${
-                            item.status === "critical"
-                              ? "bg-destructive"
-                              : item.status === "low"
-                                ? "bg-orange-500"
-                                : "bg-primary"
-                          }`}
-                          style={{ width: `${Math.min((item.current / item.minimum) * 100, 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </TabsContent>
-
-          <TabsContent value="requests" className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-2xl font-semibold">Blood Requests</h2>
-              <div className="flex space-x-2">
-                <Select defaultValue="all">
-                  <SelectTrigger className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Requests</SelectItem>
-                    <SelectItem value="pending">Pending</SelectItem>
-                    <SelectItem value="matched">Matched</SelectItem>
-                    <SelectItem value="completed">Completed</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <Card>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Request ID</TableHead>
-                    <TableHead>Patient</TableHead>
-                    <TableHead>Blood Type</TableHead>
-                    <TableHead>Units</TableHead>
-                    <TableHead>Urgency</TableHead>
-                    <TableHead>Department</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {requests.map((request) => (
-                    <TableRow key={request.id}>
-                      <TableCell className="font-medium">#{request.id}</TableCell>
-                      <TableCell>
-                        <div>
-                          <p className="font-medium">{request.patient_name}</p>
-                          <p className="text-sm text-muted-foreground">{request.patient_id || 'N/A'}</p>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{request.blood_type}</Badge>
-                      </TableCell>
-                      <TableCell>{request.units_needed}</TableCell>
-                      <TableCell>
-                        <Badge variant={getStatusColor(request.urgency_level) as any}>
-                          {request.urgency_level.charAt(0).toUpperCase() + request.urgency_level.slice(1)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>{request.department}</TableCell>
-                      <TableCell>
-                        <Badge variant={getStatusColor(request.status) as any}>
-                          {request.status.charAt(0).toUpperCase() + request.status.slice(1)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex space-x-2">
-                          <Button variant="outline" size="sm">
-                            View
-                          </Button>
-                          {request.status === "pending" && (
-                            <Button size="sm" className="bg-accent hover:bg-accent/90">
-                              Find Donors
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+          {/* Accepted Requests (For Donors) Tab */}
+          <TabsContent value="accepted-requests">
+            <Card className="border-0 shadow-sm bg-white">
+              <CardHeader className="bg-white">
+                <CardTitle className="flex items-center gap-2 text-gray-900">
+                  <UserCheck className="h-5 w-5" />
+                  Accepted Requests - Available for Donors
+                </CardTitle>
+                <CardDescription className="text-gray-600">
+                  These requests are now visible to donors and can be fulfilled.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="bg-white">
+                {acceptedRequests.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    <UserCheck className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                    <p>No accepted requests yet</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {acceptedRequests.map((request) => (
+                      <Card key={request.id} className="border-0 shadow-sm hover:shadow-md transition-shadow bg-white border-l-4 border-l-green-500">
+                        <CardContent className="p-4">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-4">
+                                <h3 className="font-semibold text-lg">{request.patient_name}</h3>
+                                <Badge variant="outline" className="bg-green-50">
+                                  Accepted on {new Date(request.accepted_date).toLocaleDateString()}
+                                </Badge>
+                                <Badge variant={getUrgencyColor(request.urgency_level)}>
+                                  {request.urgency_level}
+                                </Badge>
+                              </div>
+                            </div>
+                            
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                              <div>
+                                <p className="text-gray-600">Blood Type</p>
+                                <p className="font-medium text-red-600">{request.blood_type}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600">Units Needed</p>
+                                <p className="font-medium">{request.units_needed}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600">Department</p>
+                                <p className="font-medium">{request.department}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600">Required By</p>
+                                <p className="font-medium">{new Date(request.required_by).toLocaleDateString()}</p>
+                              </div>
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
             </Card>
           </TabsContent>
 
-          <TabsContent value="donors" className="space-y-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-2xl font-semibold">Available Donors</h2>
-              <div className="flex space-x-2">
-                <Select defaultValue="all">
-                  <SelectTrigger className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Blood Types</SelectItem>
-                    {bloodTypes.map((type) => (
-                      <SelectItem key={type} value={type}>
-                        {type}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button variant="outline">
-                  <MapPin className="h-4 w-4 mr-2" />
-                  Nearby Only
-                </Button>
-              </div>
-            </div>
+          {/* Needy Requests Tab */}
+          <TabsContent value="needy-requests">
+            <Card className="border-0 shadow-sm bg-white">
+              <CardHeader className="bg-white">
+                <CardTitle className="flex items-center gap-2 text-gray-900">
+                  <Users className="h-5 w-5" />
+                  Needy Requests - Hospital Assignment
+                </CardTitle>
+                <CardDescription className="text-gray-600">
+                  Assign hospitals for needy individuals who have found donors.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="bg-white">
+                {needyRequests.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                    <p>No needy requests requiring hospital assignment</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {needyRequests.map((request) => (
+                      <Card key={request.id} className="border-0 shadow-sm hover:shadow-md transition-shadow bg-white border-l-4 border-l-blue-500">
+                        <CardContent className="p-4">
+                          <div className="flex justify-between items-start">
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-4">
+                                <h3 className="font-semibold text-lg">{request.name}</h3>
+                                <Badge variant={getUrgencyColor(request.urgency)}>
+                                  {request.urgency}
+                                </Badge>
+                                <Badge variant="outline">
+                                  {request.status}
+                                </Badge>
+                              </div>
+                              
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                                <div>
+                                  <p className="text-gray-600">Blood Type</p>
+                                  <p className="font-medium text-red-600">{request.blood_type}</p>
+                                </div>
+                                <div>
+                                  <p className="text-gray-600">Units Needed</p>
+                                  <p className="font-medium">{request.units_needed}</p>
+                                </div>
+                                <div>
+                                  <p className="text-gray-600">Location</p>
+                                  <p className="font-medium">{request.location}</p>
+                                </div>
+                                <div>
+                                  <p className="text-gray-600">Phone</p>
+                                  <p className="font-medium">{request.phone}</p>
+                                </div>
+                              </div>
 
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {availableDonors.map((donor) => (
-                <Card key={donor.id} className="hover:shadow-md transition-shadow">
-                  <CardHeader>
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <CardTitle className="flex items-center gap-2">
-                          <Users className="h-5 w-5 text-primary" />
-                          Anonymous Donor
-                        </CardTitle>
-                        <CardDescription>{donor.location || 'Location not specified'}</CardDescription>
-                      </div>
-                      <Badge variant="outline">{donor.blood_type}</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">Total Donations:</span>
-                        <span className="font-medium">{donor.total_donations}</span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">Last Donation:</span>
-                        <span className="font-medium">
-                          {donor.last_donation_date 
-                            ? new Date(donor.last_donation_date).toLocaleDateString()
-                            : 'Never'
-                          }
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">Status:</span>
-                        <Badge variant={donor.availability_status === "available" ? "secondary" : "primary"}>
-                          {donor.availability_status?.charAt(0).toUpperCase() + donor.availability_status?.slice(1)}
-                        </Badge>
-                      </div>
-                      <div className="flex space-x-2 pt-2">
-                        <Button variant="outline" size="sm" className="flex-1 bg-transparent">
-                          <Phone className="h-4 w-4 mr-2" />
-                          Call
-                        </Button>
-                        <Button size="sm" className="flex-1 bg-accent hover:bg-accent/90">
-                          <Mail className="h-4 w-4 mr-2" />
-                          Contact
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+                              <div>
+                                <p className="text-gray-600 text-sm">Medical Reason</p>
+                                <p className="text-sm">{request.medical_reason}</p>
+                              </div>
+                            </div>
+
+                            {request.status === 'listed' && (
+                              <Button 
+                                onClick={() => handleAssignHospital(request.id, 'donor-id')}
+                                disabled={isSubmitting}
+                                className="bg-blue-600 hover:bg-blue-700"
+                              >
+                                <MapPin className="h-4 w-4 mr-1" />
+                                Assign Hospital
+                              </Button>
+                            )}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {/* History Tab */}
+          <TabsContent value="history">
+            <Card className="border-0 shadow-sm bg-white">
+              <CardHeader className="bg-white">
+                <CardTitle className="flex items-center gap-2 text-gray-900">
+                  <Activity className="h-5 w-5" />
+                  Completed Requests History
+                </CardTitle>
+                <CardDescription className="text-gray-600">
+                  View all completed donation requests and their details.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="bg-white">
+                {completedRequests.length === 0 ? (
+                  <div className="text-center py-8 text-gray-500">
+                    <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                    <p>No completed requests yet</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {completedRequests.map((request) => (
+                      <Card key={request.id} className="border-0 shadow-sm hover:shadow-md transition-shadow bg-white border-l-4 border-l-blue-500">
+                        <CardContent className="p-4">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-4">
+                                <h3 className="font-semibold text-lg">{request.patient_name}</h3>
+                                <Badge variant="outline" className="bg-blue-50">
+                                  Completed
+                                </Badge>
+                                <Badge variant={getUrgencyColor(request.urgency_level)}>
+                                  {request.urgency_level}
+                                </Badge>
+                              </div>
+                              <span className="text-sm text-gray-500">
+                                {new Date(request.completed_at || request.updated_at).toLocaleDateString()}
+                              </span>
+                            </div>
+                            
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                              <div>
+                                <p className="text-gray-600">Blood Type</p>
+                                <p className="font-medium text-red-600">{request.blood_type_needed}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600">Units</p>
+                                <p className="font-medium">{request.units_needed}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600">Department</p>
+                                <p className="font-medium">{request.department || 'N/A'}</p>
+                              </div>
+                              <div>
+                                <p className="text-gray-600">Status</p>
+                                <p className="font-medium text-green-600">{request.status}</p>
+                              </div>
+                            </div>
+
+                            {request.donor_name && (
+                              <div className="bg-green-50 p-3 rounded-lg">
+                                <p className="text-sm font-medium text-green-800">Donor Information</p>
+                                <div className="grid grid-cols-2 gap-2 mt-2 text-sm">
+                                  <p><strong>Name:</strong> {request.donor_name}</p>
+                                  <p><strong>Phone:</strong> {request.donor_phone}</p>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </TabsContent>
         </Tabs>
       </div>
+
+      {/* Scheduling Dialog */}
+      <Dialog open={showSchedulingDialog} onOpenChange={setShowSchedulingDialog}>
+        <DialogContent className="sm:max-w-md bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-gray-900">Schedule Donation Appointment</DialogTitle>
+            <DialogDescription className="text-gray-600">
+              Set the date and time for {schedulingData?.donorName} to donate blood
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="appointment-date" className="text-gray-900 font-medium">Appointment Date *</Label>
+              <Input
+                id="appointment-date"
+                type="date"
+                value={appointmentDate}
+                onChange={(e) => setAppointmentDate(e.target.value)}
+                min={new Date().toISOString().split('T')[0]}
+                required
+                className="bg-white border-gray-300 text-gray-900 font-medium [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="appointment-time" className="text-gray-900 font-medium">Appointment Time *</Label>
+              <Input
+                id="appointment-time"
+                type="time"
+                value={appointmentTime}
+                onChange={(e) => setAppointmentTime(e.target.value)}
+                required
+                className="bg-white border-gray-300 text-gray-900 font-medium [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="scheduling-notes" className="text-gray-900 font-medium">Additional Notes</Label>
+              <Textarea
+                id="scheduling-notes"
+                placeholder="Any special instructions or requirements for the donor..."
+                value={schedulingNotes}
+                onChange={(e) => setSchedulingNotes(e.target.value)}
+                rows={3}
+                className="bg-white border-gray-300 text-gray-900 placeholder:text-gray-400"
+              />
+            </div>
+          </div>
+          <div className="flex gap-3">
+            <Button
+              variant="outline"
+              onClick={() => setShowSchedulingDialog(false)}
+              disabled={isSubmitting}
+              className="flex-1 border-gray-300 text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleScheduleAppointment}
+              disabled={isSubmitting || !appointmentDate || !appointmentTime}
+              className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Scheduling...
+                </>
+              ) : (
+                <>
+                  <Calendar className="mr-2 h-4 w-4" />
+                  Schedule Appointment
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

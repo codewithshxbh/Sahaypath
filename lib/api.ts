@@ -10,7 +10,7 @@ export interface User {
   email: string
   name: string
   phone?: string
-  role: 'donor' | 'recipient' | 'hospital' | 'ngo'
+  role: 'user' | 'hospital' | 'admin'
   created_at: string
 }
 
@@ -26,6 +26,7 @@ export interface DonorProfile {
   aadhar_number?: string
   address?: string
   city?: string
+  district?: string
   state?: string
   pincode?: string
   latitude?: number
@@ -47,6 +48,12 @@ export interface HospitalProfile {
   registration_number: string
   license_number: string
   address: string
+  city?: string
+  district?: string
+  state?: string
+  pincode?: string
+  latitude?: number
+  longitude?: number
   contact_person: string
   contact_phone: string
   emergency_contact: string
@@ -68,6 +75,10 @@ export interface DonationRequest {
   required_by: string
   department: string
   doctor_name: string
+  hospital_name?: string
+  hospital_address?: string
+  hospital_city?: string
+  location?: string
   status: 'pending' | 'matched' | 'completed' | 'expired'
   created_at: string
 }
@@ -129,7 +140,7 @@ class ApiClient {
     return response.json()
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     try {
       const fullUrl = `${this.baseURL}/api${endpoint}`
       console.log('Making API request to:', fullUrl)
@@ -180,7 +191,7 @@ class ApiClient {
       id: backendResponse.data.userId,
       email: backendResponse.data.email,
       name: backendResponse.data.name || backendResponse.data.email.split('@')[0],
-      role: backendResponse.data.userType as 'donor' | 'recipient' | 'hospital' | 'ngo',
+      role: backendResponse.data.userType as 'user' | 'hospital',
       created_at: new Date().toISOString(),
       phone: backendResponse.data.phone
     }
@@ -228,7 +239,7 @@ class ApiClient {
       id: backendResponse.data.userId,
       email: backendResponse.data.email,
       name: userData.name,
-      role: backendResponse.data.userType as 'donor' | 'recipient' | 'hospital' | 'ngo',
+      role: backendResponse.data.userType as 'user' | 'hospital',
       created_at: new Date().toISOString(),
       phone: userData.phone
     }
@@ -281,6 +292,13 @@ class ApiClient {
     })
   }
 
+  async updateAvailability(status: 'available' | 'busy' | 'unavailable'): Promise<any> {
+    return this.request('/profile/availability', {
+      method: 'PUT',
+      body: JSON.stringify({ status }),
+    })
+  }
+
   // Donor endpoints
   async getDonorProfile(userId?: number): Promise<DonorProfile> {
     const endpoint = userId ? `/donors/profile/${userId}` : '/donors/profile'
@@ -323,11 +341,12 @@ class ApiClient {
   async getAvailableDonors(bloodType?: string, location?: string): Promise<DonorProfile[]> {
     try {
       const params = new URLSearchParams()
-      if (bloodType) params.append('bloodType', bloodType)
+      if (bloodType) params.append('blood_type', bloodType)
       if (location) params.append('location', location)
       
       const queryString = params.toString()
-      return this.request<DonorProfile[]>(`/donors/available${queryString ? `?${queryString}` : ''}`)
+      const response = await this.request<{success: boolean, data: {donors: DonorProfile[]}}>(`/donors/available${queryString ? `?${queryString}` : ''}`)
+      return response.data?.donors || []
     } catch (error) {
       console.warn('Available donors endpoint not available, returning empty array')
       return []
@@ -336,7 +355,8 @@ class ApiClient {
 
   // Hospital endpoints
   async getHospitalProfile(): Promise<HospitalProfile> {
-    return this.request<HospitalProfile>('/hospitals/profile')
+    const response = await this.request<{success: boolean; data: HospitalProfile}>('/hospitals/profile')
+    return response.data
   }
 
   async updateHospitalProfile(profileData: Partial<HospitalProfile>): Promise<HospitalProfile> {
@@ -365,9 +385,9 @@ class ApiClient {
     })
   }
 
-  async getDonationRequests(status?: string): Promise<DonationRequest[]> {
-    const queryString = status ? `?status=${status}` : ''
-    return this.request<DonationRequest[]>(`/requests${queryString}`)
+  async getDonationRequests(): Promise<DonationRequest[]> {
+    const response = await this.request<{ success: boolean; data: DonationRequest[]; total: number }>('/requests')
+    return response.data || []
   }
 
   async getDonationRequest(id: number): Promise<DonationRequest> {
@@ -399,16 +419,293 @@ class ApiClient {
     }
   }
 
-  // Auto-list user as available for help
-  async autoListProfile(): Promise<{ success: boolean; message: string }> {
-    return this.request<{ success: boolean; message: string }>('/profile/auto-list', {
-      method: 'POST'
+  // Hospital-specific request management
+  async getHospitalPendingRequests(): Promise<any[]> {
+    try {
+      const response = await this.request<any>('/hospitals/requests/pending')
+      return response.requests || response.data || response || []
+    } catch (error) {
+      console.warn('Hospital pending requests endpoint not available, returning empty array')
+      return []
+    }
+  }
+
+  async getHospitalAcceptedRequests(): Promise<any[]> {
+    try {
+      return this.request<any[]>('/hospitals/requests/accepted')
+    } catch (error) {
+      console.warn('Hospital accepted requests endpoint not available, returning empty array')
+      return []
+    }
+  }
+
+  async getHospitalNeedyRequests(): Promise<any[]> {
+    try {
+      return this.request<any[]>('/hospitals/requests/needy')
+    } catch (error) {
+      console.warn('Hospital needy requests endpoint not available, returning empty array')
+      return []
+    }
+  }
+
+  async getHospitalCompletedRequests(): Promise<any[]> {
+    try {
+      return this.request<any[]>('/hospitals/requests/completed')
+    } catch (error) {
+      console.warn('Hospital completed requests endpoint not available, returning empty array')
+      return []
+    }
+  }
+
+  async acceptDonationRequest(requestId: string): Promise<any> {
+    return this.request(`/hospitals/requests/${requestId}/accept`, {
+      method: 'POST',
     })
+  }
+
+  async rejectDonationRequest(requestId: string): Promise<any> {
+    return this.request(`/hospitals/requests/${requestId}/reject`, {
+      method: 'POST',
+    })
+  }
+
+  async assignDonorToRequest(requestId: string, donorId: string): Promise<any> {
+    return this.request(`/hospitals/requests/assign-donor`, {
+      method: 'POST',
+      body: JSON.stringify({ requestId, donorId }),
+    })
+  }
+
+  async scheduleAppointment(requestId: string, donorId: string, appointmentDate: string, appointmentTime: string, notes?: string): Promise<any> {
+    return this.request(`/hospitals/appointments/schedule`, {
+      method: 'POST',
+      body: JSON.stringify({ requestId, donorId, appointmentDate, appointmentTime, notes }),
+    })
+  }
+
+  // Get appointments for donors
+  async getDonorAppointments(): Promise<any[]> {
+    try {
+      const response = await this.request<any>('/donors/appointments')
+      return response.appointments || response.data || []
+    } catch (error) {
+      console.warn('Donor appointments endpoint not available, returning empty array')
+      return []
+    }
+  }
+
+  // Get appointments for requesters
+  async getRequesterAppointments(): Promise<any[]> {
+    try {
+      const response = await this.request<any>('/requests/appointments')
+      return response.appointments || response.data || []
+    } catch (error) {
+      console.warn('Requester appointments endpoint not available, returning empty array')
+      return []
+    }
+  }
+
+  async assignHospitalForDonation(needyRequestId: string, donorId: string): Promise<any> {
+    return this.request(`/hospitals/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ needyRequestId, donorId }),
+    })
+  }
+
+
+
+  // Get all hospitals for selection in forms
+  async getHospitals(): Promise<any[]> {
+    try {
+      const response = await this.request<any>('/hospitals')
+      return response.data || []
+    } catch (error) {
+      console.error('Get hospitals error:', error)
+      throw error
+    }
+  }
+
+  // Get all donors
+  async getDonors(): Promise<any[]> {
+    try {
+      const response = await this.request<any>('/donors')
+      return response.data || []
+    } catch (error) {
+      console.error('Get donors error:', error)
+      throw error
+    }
+  }
+
+  // Get current user verification status
+  async getCurrentUserVerificationStatus(): Promise<any> {
+    try {
+      const response = await this.request<any>('/verification/user/status')
+      return response.data || {}
+    } catch (error) {
+      console.error('Get verification status error:', error)
+      throw error
+    }
+  }
+
+  // Upload document for verification
+  async uploadDocument(file: File, docType: string): Promise<any> {
+    try {
+      console.log('🔍 API: Starting upload...', { fileName: file.name, docType, fileSize: file.size })
+      
+      const formData = new FormData()
+      formData.append('document', file)
+      formData.append('docType', docType)
+
+      console.log('📡 API: Making request to:', `${this.baseURL}/api/verification/upload`)
+      console.log('🔑 API: Using token:', this.token ? 'Present' : 'Missing')
+      
+      const headers: any = {}
+      if (this.token) {
+        headers.Authorization = `Bearer ${this.token}`
+      }
+      
+      const response = await fetch(`${this.baseURL}/api/verification/upload`, {
+        method: 'POST',
+        headers,
+        body: formData
+      })
+
+      console.log('📥 API: Response status:', response.status, response.statusText)
+
+      if (!response.ok) {
+        const errorText = await response.text()
+        console.error('❌ API: Error response:', errorText)
+        throw new Error(`Upload failed: ${response.status} ${response.statusText} - ${errorText}`)
+      }
+
+      const result = await response.json()
+      console.log('✅ API: Upload successful:', result)
+      return result
+    } catch (error) {
+      console.error('❌ API: Document upload error:', error)
+      throw error
+    }
+  }
+
+  // Get verification status by ID
+  async getVerificationStatus(verificationId: string): Promise<any> {
+    try {
+      const response = await this.request<any>(`/verification/${verificationId}`)
+      return response.data
+    } catch (error) {
+      console.error('Get verification by ID error:', error)
+      throw error
+    }
   }
 
   // Health check
   async healthCheck(): Promise<{ status: string; database: string }> {
     return this.request<{ status: string; database: string }>('/health')
+  }
+
+  // Admin API methods
+  async getAdminStats(): Promise<any> {
+    try {
+      const response = await this.request<any>('/admin/stats')
+      return response.data || {}
+    } catch (error) {
+      console.error('Get admin stats error:', error)
+      throw error
+    }
+  }
+
+  async getAdminVerifications(filters: { status?: string; limit?: number; offset?: number } = {}): Promise<any[]> {
+    try {
+      const params = new URLSearchParams()
+      if (filters.status) params.append('status', filters.status)
+      if (filters.limit) params.append('limit', filters.limit.toString())
+      if (filters.offset) params.append('offset', filters.offset.toString())
+      
+      const response = await this.request<any>(`/admin/verifications?${params.toString()}`)
+      return response.data || []
+    } catch (error) {
+      console.error('Get admin verifications error:', error)
+      throw error
+    }
+  }
+
+  async updateVerificationStatus(verificationId: string, status: 'verified' | 'rejected', rejectionReason?: string): Promise<any> {
+    try {
+      const response = await this.request<any>(`/admin/verifications/${verificationId}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ status, rejectionReason })
+      })
+      return response
+    } catch (error) {
+      console.error('Update verification status error:', error)
+      throw error
+    }
+  }
+
+  async getAdminUsers(filters: { role?: string; status?: string; limit?: number; offset?: number } = {}): Promise<any[]> {
+    try {
+      const params = new URLSearchParams()
+      if (filters.role) params.append('role', filters.role)
+      if (filters.status) params.append('status', filters.status)
+      if (filters.limit) params.append('limit', filters.limit.toString())
+      if (filters.offset) params.append('offset', filters.offset.toString())
+      
+      const response = await this.request<any>(`/admin/users?${params.toString()}`)
+      return response.data || []
+    } catch (error) {
+      console.error('Get admin users error:', error)
+      throw error
+    }
+  }
+
+  async getVerificationDetails(verificationId: string): Promise<any> {
+    try {
+      const response = await this.request<any>(`/admin/verifications/${verificationId}`)
+      return response.data || {}
+    } catch (error) {
+      console.error('Get verification details error:', error)
+      throw error
+    }
+  }
+
+  async sendUserMessage(userId: string, message: string, subject: string): Promise<any> {
+    try {
+      const response = await this.request<any>(`/admin/users/${userId}/message`, {
+        method: 'POST',
+        body: JSON.stringify({ message, subject })
+      })
+      return response
+    } catch (error) {
+      console.error('Send user message error:', error)
+      throw error
+    }
+  }
+
+  async updateUserStatus(userId: string, isActive: boolean): Promise<any> {
+    try {
+      const response = await this.request<any>(`/admin/users/${userId}/status`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive })
+      })
+      return response
+    } catch (error) {
+      console.error('Update user status error:', error)
+      throw error
+    }
+  }
+
+  // ML Matching endpoint
+  async findMatchingDonors(requestData: any, donors: any[]): Promise<any> {
+    try {
+      const response = await this.request<any>('/matching/ml', {
+        method: 'POST',
+        body: JSON.stringify({ request: requestData, donors })
+      })
+      return response
+    } catch (error) {
+      console.error('ML matching error:', error)
+      throw error
+    }
   }
 }
 
@@ -435,10 +732,9 @@ export const authUtils = {
 
   redirectBasedOnRole(role: string): string {
     const roleRedirects = {
-      donor: '/dashboard',
-      recipient: '/dashboard/recipient',
+      user: '/dashboard',
       hospital: '/dashboard/hospital',
-      ngo: '/dashboard/ngo'
+      admin: '/admin'
     }
     return roleRedirects[role as keyof typeof roleRedirects] || '/dashboard'
   }
@@ -474,4 +770,95 @@ export const showSuccessMessage = (message: string) => {
     console.error('Toast error:', toastError)
     console.log('Success:', message)
   }
+}
+
+// Get all hospitals for selection in forms
+export const getHospitals = async () => {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/hospitals`)
+    const data = await response.json()
+    
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to fetch hospitals')
+    }
+    
+    return data.data || []
+  } catch (error) {
+    console.error('Get hospitals error:', error)
+    throw error
+  }
+}
+
+// New workflow APIs
+
+// Recipient APIs
+export const getNearbyHospitals = async (city: string, district: string, state: string, bloodType?: string) => {
+  const params = new URLSearchParams({ city, district, state })
+  if (bloodType) params.append('bloodType', bloodType)
+  
+  const response = await api.request(`/recipients/nearby-hospitals?${params.toString()}`) as any
+  return response.hospitals || []
+}
+
+export const createRecipientRequest = async (requestData: any) => {
+  const response = await api.request('/recipients/requests', {
+    method: 'POST',
+    body: JSON.stringify(requestData),
+  }) as any
+  return response
+}
+
+export const getMyRequests = async () => {
+  const response = await api.request('/recipients/my-requests')
+  return response.requests || []
+}
+
+// Hospital workflow APIs
+export const getHospitalPendingRequests = async () => {
+  const response = await api.request('/hospitals/requests/pending-workflow')
+  return response.requests || []
+}
+
+export const getAvailableDonorsForRequest = async (requestId: string) => {
+  const response = await api.request(`/hospitals/requests/${requestId}/available-donors`)
+  return response
+}
+
+export const assignDonorToRequest = async (requestId: string, donorId: string) => {
+  return api.request('/hospitals/requests/assign-donor', {
+    method: 'POST',
+    body: JSON.stringify({ requestId, donorId }),
+  })
+}
+
+export const makeRequestPublic = async (requestId: string) => {
+  return api.request('/hospitals/requests/make-public', {
+    method: 'POST',
+    body: JSON.stringify({ requestId }),
+  })
+}
+
+export const scheduleDonation = async (requestId: string, donorId: string, date: string, time: string) => {
+  return api.request('/hospitals/requests/schedule', {
+    method: 'POST',
+    body: JSON.stringify({ requestId, donorId, date, time }),
+  })
+}
+
+// Donor workflow APIs
+export const getPublicRequests = async () => {
+  const response = await api.request('/donors/requests/public')
+  return response.requests || []
+}
+
+export const volunteerForRequest = async (requestId: string, preferredDate?: string, preferredTime?: string, notes?: string) => {
+  return api.request('/donors/requests/volunteer', {
+    method: 'POST',
+    body: JSON.stringify({ requestId, preferredDate, preferredTime, notes }),
+  })
+}
+
+export const getMyDonationRequests = async () => {
+  const response = await api.request('/donors/requests/my-donations')
+  return response.requests || []
 }

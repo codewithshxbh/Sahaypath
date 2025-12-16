@@ -83,6 +83,7 @@ function ProfileSettings() {
     // Location
     address: '',
     city: '',
+    district: '',
     state: '',
     pincode: '',
     
@@ -112,7 +113,7 @@ function ProfileSettings() {
   })
   const [originalData, setOriginalData] = useState<any>({})
 
-  const isDonor = user?.role === 'donor' || user?.role === 'recipient'
+  const isDonor = user?.role === 'user'
   const isHospital = user?.role === 'hospital'
 
   useEffect(() => {
@@ -141,11 +142,12 @@ function ProfileSettings() {
         gender: donorProfile.gender || '',
         bloodType: donorProfile.blood_type || '',
         weight: donorProfile.weight || '',
-        phone: user?.phone || '',
+        phone: donorProfile.emergency_contact || user?.phone || '',
         
         // Location
         address: donorProfile.address || '',
         city: donorProfile.city || '',
+        district: donorProfile.district || '',
         state: donorProfile.state || '',
         pincode: donorProfile.pincode || '',
         
@@ -172,6 +174,10 @@ function ProfileSettings() {
         registrationNumber: hospitalProfile.registration_number || '',
         licenseNumber: hospitalProfile.license_number || '',
         address: hospitalProfile.address || '',
+        city: hospitalProfile.city || '',
+        district: hospitalProfile.district || '',
+        state: hospitalProfile.state || '',
+        pincode: hospitalProfile.pincode || '',
         contactPerson: hospitalProfile.contact_person || '',
         contactPhone: hospitalProfile.contact_phone || '',
         emergencyContact: hospitalProfile.emergency_contact || '',
@@ -206,17 +212,18 @@ function ProfileSettings() {
           gender: formData.gender,
           blood_type: formData.bloodType,
           weight: formData.weight ? parseInt(formData.weight) : undefined,
-          address: formData.address,
-          city: formData.city,
-          state: formData.state,
-          pincode: formData.pincode,
-          max_travel_distance: parseInt(formData.maxTravelDistance),
-          preferred_time: formData.preferredTime,
-          availability_status: formData.availabilityStatus,
-          medical_conditions: formData.medicalConditions,
-          current_medications: formData.currentMedications,
-          last_donation_date: formData.lastDonationDate ? formatDateForApi(formData.lastDonationDate) : undefined,
-          emergency_contact: formData.emergencyContact,
+          address: formData.address || '',
+          city: formData.city || '',
+          district: formData.district || '',
+          state: formData.state || '',
+          pincode: formData.pincode || '',
+          max_travel_distance: formData.maxTravelDistance ? parseInt(formData.maxTravelDistance) : 10,
+          preferred_time: formData.preferredTime || null,
+          availability_status: formData.availabilityStatus || 'available',
+          medical_conditions: formData.medicalConditions || '',
+          current_medications: formData.currentMedications || '',
+          last_donation_date: formData.lastDonationDate ? formatDateForApi(formData.lastDonationDate) : null,
+          emergency_contact: formData.phone || formData.emergencyContact || '',
         }
         
         await api.updateDonorProfile(updateData)
@@ -226,6 +233,10 @@ function ProfileSettings() {
           registration_number: formData.registrationNumber,
           license_number: formData.licenseNumber,
           address: formData.address,
+          city: formData.city,
+          district: formData.district,
+          state: formData.state,
+          pincode: formData.pincode,
           contact_person: formData.contactPerson,
           contact_phone: formData.contactPhone,
           emergency_contact: formData.emergencyContact,
@@ -414,7 +425,7 @@ function ProfileSettings() {
             />
           </div>
           
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="city">City</Label>
               <Input
@@ -424,6 +435,18 @@ function ProfileSettings() {
                 placeholder="Enter your city"
               />
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="district">District</Label>
+              <Input
+                id="district"
+                value={formData.district}
+                onChange={(e) => handleInputChange('district', e.target.value)}
+                placeholder="Enter your district"
+              />
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="state">State</Label>
               <Input
@@ -586,6 +609,48 @@ function ProfileSettings() {
               placeholder="Enter complete hospital address"
               rows={3}
             />
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="city">City</Label>
+              <Input
+                id="city"
+                value={formData.city}
+                onChange={(e) => handleInputChange('city', e.target.value)}
+                placeholder="Enter city"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="district">District</Label>
+              <Input
+                id="district"
+                value={formData.district}
+                onChange={(e) => handleInputChange('district', e.target.value)}
+                placeholder="Enter district"
+              />
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="state">State</Label>
+              <Input
+                id="state"
+                value={formData.state}
+                onChange={(e) => handleInputChange('state', e.target.value)}
+                placeholder="Enter state"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="pincode">Pincode</Label>
+              <Input
+                id="pincode"
+                value={formData.pincode}
+                onChange={(e) => handleInputChange('pincode', e.target.value)}
+                placeholder="Enter pincode"
+              />
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -754,4 +819,4 @@ function ProfileSettings() {
   )
 }
 
-export default withAuth(ProfileSettings)
+export default withAuth(ProfileSettings, ['user', 'hospital'])

@@ -25,8 +25,8 @@ const validateUserRegistration = [
     .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
     .withMessage('Password must contain at least one lowercase letter, one uppercase letter, and one number'),
   body('userType')
-    .isIn(['donor', 'recipient', 'hospital'])
-    .withMessage('User type must be either donor, recipient, or hospital'),
+    .isIn(['user', 'hospital'])
+    .withMessage('User type must be either user or hospital'),
   body('phone')
     .isMobilePhone('en-IN')
     .withMessage('Please provide a valid Indian phone number'),
@@ -71,6 +71,11 @@ const validateDonorProfile = [
     .trim()
     .isLength({ min: 2, max: 100 })
     .withMessage('City must be between 2 and 100 characters'),
+  body('district')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('District must be between 2 and 100 characters'),
   body('state')
     .trim()
     .isLength({ min: 2, max: 100 })
@@ -103,6 +108,11 @@ const validateHospitalProfile = [
     .trim()
     .isLength({ min: 2, max: 100 })
     .withMessage('City must be between 2 and 100 characters'),
+  body('district')
+    .optional()
+    .trim()
+    .isLength({ min: 2, max: 100 })
+    .withMessage('District must be between 2 and 100 characters'),
   body('state')
     .trim()
     .isLength({ min: 2, max: 100 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -13,20 +13,85 @@ import { Navbar } from "@/components/navbar"
 import { useAuth } from "@/lib/auth-context"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { api, getNearbyHospitals } from "@/lib/api"
 
 export default function NewRequestPage() {
   const { user } = useAuth()
   const router = useRouter()
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [userProfile, setUserProfile] = useState<any>(null)
+  const [nearbyHospitals, setNearbyHospitals] = useState<any[]>([])
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string>('')
+  const [isFetchingHospitals, setIsFetchingHospitals] = useState(false)
   const [formData, setFormData] = useState({
     bloodType: '',
-    preferredHospital: '',
     description: '',
     urgencyLevel: 'medium',
     contactPhone: '',
     patientAge: '',
     unitsNeeded: '1'
   })
+
+  // Fetch user profile and nearby hospitals on mount
+  useEffect(() => {
+    const fetchUserDataAndHospitals = async () => {
+      if (!user) return
+      
+      try {
+        // Fetch user's donor profile to get location
+        const profile = await api.getDonorProfile()
+        setUserProfile(profile)
+        
+        // If profile has location, fetch nearby hospitals
+        if (profile?.city && profile?.district && profile?.state) {
+          setIsFetchingHospitals(true)
+          const hospitals = await getNearbyHospitals(
+            profile.city,
+            profile.district,
+            profile.state
+          ) as any[]
+          setNearbyHospitals(hospitals)
+          if (hospitals.length > 0) {
+            setSelectedHospitalId(hospitals[0].id)
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch user data:', error)
+      } finally {
+        setIsFetchingHospitals(false)
+      }
+    }
+    
+    fetchUserDataAndHospitals()
+  }, [user])
+
+  // Fetch hospitals when blood type changes
+  useEffect(() => {
+    const fetchHospitals = async () => {
+      if (!userProfile?.city || !userProfile?.district || !userProfile?.state || !formData.bloodType) return
+      
+      setIsFetchingHospitals(true)
+      try {
+        const hospitals = await getNearbyHospitals(
+          userProfile.city,
+          userProfile.district,
+          userProfile.state,
+          formData.bloodType
+        ) as any[]
+        setNearbyHospitals(hospitals)
+        if (hospitals.length > 0 && !selectedHospitalId) {
+          setSelectedHospitalId(hospitals[0].id)
+        }
+      } catch (error) {
+        console.error('Failed to fetch hospitals:', error)
+      } finally {
+        setIsFetchingHospitals(false)
+      }
+    }
+    
+    const timeoutId = setTimeout(fetchHospitals, 300)
+    return () => clearTimeout(timeoutId)
+  }, [formData.bloodType, userProfile])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -36,19 +101,28 @@ export default function NewRequestPage() {
       return
     }
 
+    if (!selectedHospitalId) {
+      toast.error('Please select a hospital')
+      return
+    }
+
     setIsSubmitting(true)
     try {
-      // TODO: Submit to backend API for hospital approval
-      const response = await fetch('/api/donation-requests', {
+      // Submit to backend API - goes to selected hospital for approval
+      const response = await fetch('/api/requests/create', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${localStorage.getItem('token')}`
         },
         body: JSON.stringify({
-          ...formData,
-          patientAge: parseInt(formData.patientAge),
+          hospitalId: selectedHospitalId,
+          bloodType: formData.bloodType,
           unitsNeeded: parseInt(formData.unitsNeeded),
+          urgencyLevel: formData.urgencyLevel,
+          medicalReason: formData.description,
+          contactPhone: formData.contactPhone,
+          patientAge: parseInt(formData.patientAge),
           status: 'pending_approval' // Requires hospital approval
         })
       })
@@ -119,19 +193,46 @@ export default function NewRequestPage() {
                   </Select>
                 </div>
 
-                {/* Preferred Hospital */}
+                {/* Hospital Selection */}
                 <div className="space-y-2">
-                  <Label htmlFor="preferredHospital">Preferred Hospital *</Label>
-                  <Input
-                    id="preferredHospital"
-                    value={formData.preferredHospital}
-                    onChange={(e) => handleChange('preferredHospital', e.target.value)}
-                    placeholder="Enter hospital name"
-                    required
-                  />
+                  <Label htmlFor="hospital">Preferred Hospital *</Label>
+                  {isFetchingHospitals ? (
+                    <div className="flex items-center justify-center p-4 text-sm text-muted-foreground border rounded-md">
+                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary mr-2"></div>
+                      Finding nearby hospitals based on your location...
+                    </div>
+                  ) : nearbyHospitals.length > 0 ? (
+                    <>
+                      <Select value={selectedHospitalId} onValueChange={setSelectedHospitalId}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select a hospital" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {nearbyHospitals.map((hospital) => (
+                            <SelectItem key={hospital.id} value={hospital.id}>
+                              <div className="flex flex-col">
+                                <span className="font-medium">{hospital.hospital_name || hospital.name}</span>
+                                <span className="text-xs text-muted-foreground">
+                                  {hospital.city}, {hospital.district} • {hospital.proximity_score === 1 ? 'Same City' : hospital.proximity_score === 2 ? 'Same District' : 'Same State'}
+                                </span>
+                              </div>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        <MapPin className="h-3 w-3 inline mr-1" />
+                        {nearbyHospitals.length} hospital(s) found near {userProfile?.city}, {userProfile?.district}
+                      </p>
+                    </>
+                  ) : (
+                    <div className="p-4 border rounded-md bg-yellow-50 text-sm text-yellow-800">
+                      No hospitals found in your area. Please ensure your profile has location information.
+                    </div>
+                  )}
                 </div>
 
-                {/* Patient Details */}
+                {/* Patient Age and Units Needed */}
                 <div className="grid md:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="patientAge">Patient Age *</Label>
@@ -192,7 +293,7 @@ export default function NewRequestPage() {
                   />
                 </div>
 
-                {/* Description */}
+                {/* Case Description */}
                 <div className="space-y-2">
                   <Label htmlFor="description">Case Description *</Label>
                   <Textarea
@@ -228,7 +329,7 @@ export default function NewRequestPage() {
                   </Link>
                   <Button 
                     type="submit" 
-                    disabled={isSubmitting || !formData.bloodType || !formData.preferredHospital || !formData.description}
+                    disabled={isSubmitting || !formData.bloodType || !selectedHospitalId || !formData.description}
                     className="flex-1 bg-green-600 hover:bg-green-700"
                   >
                     {isSubmitting ? "Submitting..." : "Submit Request"}
